@@ -16,31 +16,13 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from .models import DictListModel, PolarsTableModel, column_profiles
 
-CATEGORY_LABELS = {
-    "column": "Columns", "text": "Text", "math": "Number", "datetime": "Date & time", "split": "Split",
-    "table": "Rows & tables", "pivot": "Pivot", "statistics": "Statistics", "audit": "Audit tests",
-    "financial": "Financial & IFRS", "ml": "Machine learning", "ai": "AI", "sql": "SQL",
-}
+from services import operation_forms as forms
+from services.operation_forms import CATEGORY_LABELS, MULTI_DATASET_OPS  # noqa: F401
 CATEGORY_ICONS = {
     "column": "columns", "text": "text", "math": "hash", "datetime": "calendar", "split": "split",
     "table": "rows", "pivot": "table", "statistics": "chart", "audit": "flag", "financial": "file",
     "ml": "sparkle", "ai": "sparkle", "sql": "code",
 }
-# Operations whose result is a new dataset built from two or more datasets.
-MULTI_DATASET_OPS = {"join_datasets", "append_datasets", "compare_datasets", "fuzzy_match_datasets", "split_sheet"}
-# Operations that summarise the table into a different shape: default to a new dataset.
-RESHAPING_TYPES = {"aggregate", "pivot"}
-# Column params that refer to the *right* dataset of a two-dataset operation.
-RIGHT_COLUMN_PARAMS = {"right_key", "right_column"}
-
-CONDITION_OPERATORS = ["==", "!=", ">", ">=", "<", "<=", "contains", "not_contains", "starts_with",
-                       "ends_with", "is_null", "is_not_null", "in_list", "between"]
-
-
-def _type_value(t) -> str:
-    return getattr(t, "value", str(t))
-
-
 class OpsMixin(QObject):
     opPreviewChanged = Signal()
 
@@ -74,92 +56,19 @@ class OpsMixin(QObject):
         return cats
 
     def _op_kind(self, op_id: str) -> str:
-        d = self._registry[op_id]
-        if op_id in MULTI_DATASET_OPS:
-            return "dataset"
-        if d.get("requires_specific_dialog"):
-            return "wizard"
-        if d["category"] == "ai":
-            return "ai"
-        return "step"
+        return forms.op_kind(op_id)
 
     @Slot(str, result="QVariantMap")
     def operationInfo(self, op_id: str):
-        d = self._registry.get(op_id)
-        if not d:
+        if op_id not in self._registry:
             return {}
-        reshape = _type_value(d["type"]) in RESHAPING_TYPES
-        from .wizards import SPECS, guess_roles
-        fields = self._fields(op_id)
-        kinds = {c: ("num" if t.is_numeric() else "date" if t in (pl.Date, pl.Datetime) else "text") for c, t in self._frame.schema.items()}
-        for f in fields:
-            if f["kind"] == "roles":
-                f["default"] = guess_roles(f["roles"], list(self._frame.columns), kinds)
-        return {"id": op_id, "name": d["display_name"],
-                "description": SPECS.get(op_id, {}).get("intro") or d.get("description", ""),
-                "category": CATEGORY_LABELS.get(d["category"], d["category"]),
-                "icon": CATEGORY_ICONS.get(d["category"], "sparkle"), "kind": self._op_kind(op_id),
-                "defaultNewDataset": reshape or op_id in MULTI_DATASET_OPS,
-                "createsColumns": bool(d.get("creates_columns")), "fields": fields}
+        info = forms.operation_info(op_id, self._frame)
+        info["category"] = info["categoryLabel"]
+        info["icon"] = CATEGORY_ICONS.get(self._registry[op_id]["category"], "sparkle")
+        return info
 
-    # ------------------------------------------------------------ form description
     def _fields(self, op_id: str) -> List[Dict[str, Any]]:
-        schema = self._registry[op_id]["parameter_schema"]
-        has_right = "right_dataset" in schema
-        out = []
-        for key, p in schema.items():
-            t = p.get("type", "string")
-            f = {"key": key, "label": p.get("label", key.replace("_", " ").title()), "required": bool(p.get("required")),
-                 "placeholder": p.get("placeholder", ""), "help": p.get("description", ""),
-                 "options": [str(o) for o in p.get("options", [])], "default": p.get("default")}
-            if key == "datasets" and op_id == "split_sheet":
-                continue  # produced by the operation itself
-            if key == "right_dataset":
-                kind = "dataset"
-            elif key == "source_datasets":
-                kind = "datasets"
-            elif has_right and key in RIGHT_COLUMN_PARAMS:
-                kind = "rightColumn"
-            elif t == "column" or (op_id == "split_sheet" and key == "column"):
-                kind = "column"
-            elif t == "list[column]" or (has_right and t.startswith("list[str") and "column" in key):
-                kind = "columns"
-            elif op_id == "compare_datasets" and key in ("key_columns", "compare_columns"):
-                kind = "columns"
-            elif t == "bool":
-                kind = "bool"
-            elif t in ("int",):
-                kind = "int"
-            elif t in ("float", "number"):
-                kind = "float"
-            elif t == "list[dict]" and key == "conditions":
-                kind = "conditions"
-                f["options"] = CONDITION_OPERATORS
-            elif t == "list[dict]" and key == "renames":
-                kind = "renames"
-            elif t == "dict" and key in ("mapping", "account_concept_map") and op_id == "map_column_values":
-                kind = "mapping"
-            elif t in ("list[str]", "list[string]") and f["options"]:
-                kind = "multiselect"
-            elif t in ("list[str]", "list[string]", "list"):
-                kind = "tags"
-            elif t in ("list[float]", "list[int]"):
-                kind = "numbers"
-            elif t in ("dict", "list[dict]"):
-                kind = "json"
-            elif t == "text" or key in ("query", "condition", "expression", "formula", "prompt"):
-                kind = "longtext"
-            elif f["options"]:
-                kind = "select"
-            else:
-                kind = "text"
-            f["kind"] = kind
-            d = f["default"]
-            if isinstance(d, (list, dict)):
-                f["default"] = json.dumps(d) if kind == "json" else d
-            out.append(f)
-        from .wizards import apply_spec
-        return apply_spec(op_id, out)
+        return forms.fields(op_id)
 
     @Slot(str, result="QVariantList")
     def datasetColumns(self, name: str):
@@ -184,96 +93,18 @@ class OpsMixin(QObject):
         s = self._frame[column].drop_nulls().cast(pl.Utf8).unique().sort().head(500)
         return s.to_list()
 
-    # ------------------------------------------------------------ coercion
+    # ------------------------------------------------------------ coercion / run (engine)
     def _coerce(self, op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
-        fields = {f["key"]: f for f in self._fields(op_id)}
-        params: Dict[str, Any] = {}
-        for key, f in fields.items():
-            v = values.get(key)
-            kind = f["kind"]
-            empty = v is None or v == "" or v == [] or (isinstance(v, str) and not v.strip())
-            if empty and f.get("default") not in (None, "", [], {}):
-                v, empty = f["default"], False      # same defaults the form would have shown
-            if empty:
-                if f["required"] and kind != "bool":
-                    raise ValueError(f"{f['label']} is required")
-                continue
-            if kind == "int":
-                v = int(float(v))
-            elif kind == "float":
-                v = float(v)
-            elif kind == "bool":
-                v = bool(v)
-            elif kind in ("columns", "datasets", "multiselect"):
-                v = [str(x) for x in (v if isinstance(v, list) else [v])]
-            elif kind == "tags":
-                v = [x.strip() for x in v.split(",") if x.strip()] if isinstance(v, str) else [str(x) for x in v]
-            elif kind == "numbers":
-                items = [x.strip() for x in str(v).split(",") if x.strip()] if not isinstance(v, list) else v
-                conv = int if self._registry[op_id]["parameter_schema"][key]["type"] == "list[int]" else float
-                v = [math.inf if str(x).lower() in ("inf", "infinity", "∞") else conv(x) for x in items]
-            elif kind == "json":
-                v = json.loads(v) if isinstance(v, str) else v
-            elif kind == "conditions":
-                v = [dict(c) for c in v if c.get("column")]
-                for c in v:
-                    if c.get("operator") in ("in_list",) and isinstance(c.get("value"), str):
-                        c["value"] = [x.strip() for x in c["value"].split(",") if x.strip()]
-                    if c.get("operator") == "between" and isinstance(c.get("value"), str):
-                        c["value"] = [x.strip() for x in c["value"].split(",")][:2]
-                if not v and f["required"]:
-                    raise ValueError("Add at least one condition")
-            elif kind == "renames":
-                v = [{"old_name": r["old_name"], "new_name": r["new_name"]} for r in v
-                     if r.get("old_name") and r.get("new_name")]
-            elif kind == "mapping":
-                v = {str(r["from"]): r["to"] for r in v if str(r.get("from", "")) != ""} if isinstance(v, list) else v
-            elif kind in ("roles", "numbermap", "conflicts"):
-                from .wizards import coerce
-                v = coerce(kind, v)
-                if f["required"] and not v:
-                    raise ValueError(f"{f['label']} is required")
-                if kind == "roles":
-                    missing = [r["label"] for r in f.get("roles", []) if r["required"] and not v.get(r["key"])]
-                    if missing:
-                        raise ValueError("Map " + ", ".join(missing))
-            else:
-                v = str(v)
-            params[key] = v
-        return params
+        return forms.coerce(op_id, values)
 
-    # ------------------------------------------------------------ run
     def _run(self, op_id: str, params: Dict[str, Any], frame: pl.DataFrame):
         """Returns (dataframe, [(name, df), ...] extra datasets)."""
-        from core.data_processor import DataProcessor
-        dp = DataProcessor()
-        if op_id in MULTI_DATASET_OPS:
-            if op_id == "split_sheet":
-                return None, dp.split_sheet(frame, params["column"])
-            if op_id == "append_datasets":
-                others = [self._dataset_by_name(n) for n in params.get("source_datasets", [])]
-                dfs = [frame] + [d.get_current_dataframe() for d in others if d]
-                return dp.append_datasets(dfs, params.get("align_columns", True), params.get("fill_missing", True)), []
-            right = self._dataset_by_name(params.get("right_dataset", ""))
-            if right is None:
-                raise ValueError("Choose the dataset to combine with")
-            rdf = right.get_current_dataframe()
-            if op_id == "join_datasets":
-                return dp.join_datasets(frame, rdf, params["left_key"], params["right_key"],
-                                        params.get("join_type", "left"), params.get("suffix", "_right")), []
-            if op_id == "compare_datasets":
-                return dp.compare_datasets(frame, rdf, params["key_columns"], params.get("compare_columns")), []
-            return dp.fuzzy_match_datasets(frame, rdf, params["left_column"], params["right_column"],
-                                           params.get("threshold", 0.8),
-                                           max_matches_per_row=params.get("max_matches_per_row", 1)), []
-        if self.pipeline is not None:
-            # same parameter substitution and AI wiring the pipeline would use
-            tmp = self._Pipeline(frame)
-            tmp.set_parameters(self.pipeline.parameters)
-            tmp.ai_manager = getattr(self.pipeline, "ai_manager", None)
-            tmp.add_step(op_id, params)
-            return tmp.apply(), []
-        return dp.apply_operation(frame, op_id, params), []
+        def other(name):
+            d = self._dataset_by_name(name)
+            return d.get_current_dataframe() if d else None
+        p = self.pipeline
+        return forms.run(op_id, params, frame, dataset_frame=other,
+                         parameters=p.parameters if p else {}, ai_manager=getattr(p, "ai_manager", None))
 
     @Slot(str, "QVariantMap")
     def previewOperation(self, op_id: str, values):

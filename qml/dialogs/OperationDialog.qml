@@ -50,7 +50,7 @@ Modal {
         previewTimer.restart()
     }
     function guessColumn(f, cols) {
-        var want = /text|name|description|label|category/i.test(f.label) || info.category === "Text" || info.category === "AI" ? "text"
+        var want = /text|name|description|label|category|user|role|action|status/i.test(f.label) || info.category === "Text" || info.category === "AI" ? "text"
                  : /date|time|period/i.test(f.key + f.label) || info.category === "Date & time" ? "date"
                  : /amount|value|number|numeric|target|score|debit|credit|revenue|cost/i.test(f.key + f.label) || /Number|Statistics|Machine/.test(info.category) ? "num" : ""
         var insp = backend.inspectColumn

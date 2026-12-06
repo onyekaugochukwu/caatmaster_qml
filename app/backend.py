@@ -524,35 +524,8 @@ class Backend(VizMixin):
         return items
 
     def describe_step(self, op: str, p: dict) -> str:
-        """Plain-language summary of a step for the Applied Steps list."""
-        if op == "split_columns_by_delimiter":
-            d = p.get("custom_delimiter") if p.get("delimiter") == "custom" else p.get("delimiter")
-            where = "first" if p.get("max_splits") == 1 else "every"
-            return f"{p.get('column')} at “{d}” · {where} delimiter"
-        if op == "rename_columns":
-            return ", ".join(f"{r['old_name']} → {r['new_name']}" for r in p.get("renames", []))
-        if p.get("conditions") and isinstance(p["conditions"], list):
-            def fmt(c):
-                v = c.get("value", "")
-                v = ", ".join(map(str, v)) if isinstance(v, list) else (f"{v:,}" if isinstance(v, (int, float)) else str(v))
-                return f"{c.get('column')} {c.get('operator', '').replace('_', ' ')} {v}".strip()
-            joiner = f" {p.get('combine_operator', 'AND')} "
-            return joiner.join(fmt(c) for c in p["conditions"] if isinstance(c, dict))
-        if op == "sql_query":
-            q = " ".join(str(p.get("query", "")).split())
-            return q[:80] + ("…" if len(q) > 80 else "")
-        schema = self._registry.get(op, {}).get("parameter_schema", {})
-        parts = []
-        for k, v in p.items():
-            if v in (None, "", -1, [], {}) or (k in schema and schema[k].get("default") == v and k != "column"):
-                continue
-            label = schema.get(k, {}).get("label", k.replace("_", " "))
-            if isinstance(v, list):
-                v = ", ".join(str(x) if not isinstance(x, dict) else "…" for x in v[:4]) + ("…" if len(v) > 4 else "")
-            elif isinstance(v, dict):
-                v = ", ".join(f"{a}={b}" for a, b in list(v.items())[:3])
-            parts.append(f"{label}: {v}" if k not in ("column",) else str(v))
-        return " · ".join(parts)
+        from services.operation_forms import describe_step
+        return describe_step(op, p)
 
     # ================================================================ properties
     @Property("QVariantList", notify=datasetChanged)
