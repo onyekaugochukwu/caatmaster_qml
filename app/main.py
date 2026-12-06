@@ -11,7 +11,8 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# Source checkout: the repo root. Frozen (PyInstaller): the bundle folder.
+ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 
 
 def _add_engine_to_path():
@@ -55,6 +56,10 @@ def main(argv=None) -> int:
     app = QGuiApplication(sys.argv)
     app.setApplicationName("CaatMaster")
     app.setOrganizationName("CaatMaster")
+    from PySide6.QtGui import QIcon
+    icon = ROOT / "assets" / "caatmaster.ico"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     for f in (ROOT / "assets" / "fonts").glob("*.ttf"):
         QFontDatabase.addApplicationFont(str(f))
 
@@ -68,6 +73,14 @@ def main(argv=None) -> int:
     theme.changed.connect(backend.refreshHighlighters)
     if args.open:
         backend.openProject(args.open)
+        if args.screen == "home":
+            args.screen = "workspace"
+    elif not args.shot and not args.sample and args.screen == "home":
+        # resume the project that was open last time (as the desktop app does)
+        from core.session_state import get_active_project
+        last = get_active_project()
+        if last and Path(last).exists():
+            backend.openProject(last)
     elif args.sample or args.screen not in ("home", "palette", "aisettings"):
         backend.openSampleProject()
     if args.demo_tests:

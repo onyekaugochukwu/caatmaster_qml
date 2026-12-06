@@ -1,0 +1,77 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      QT_QPA_PLATFORM: offscreen
+      MPLBACKEND: Agg
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pypdfium2
+
+      - name: Smoke tests (engine through the QML backend)
+        run: |
+          python tests/smoke_flow.py
+          python tests/smoke_wizards.py
+          python tests/smoke_reports.py
+          python tests/smoke_ops.py
+
+      - name: Render every screen (QML loads on Windows, software renderer)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force shots-ci | Out-Null
+          $screens = "home","workspace","sql","tests","findings","charts","reports","settings","palette"
+          foreach ($s in $screens) {
+            python -m app.main --screen $s --sample --shot "shots-ci/$s.png"
+            if (-not (Test-Path "shots-ci/$s.png")) { throw "screen $s did not render" }
+          }
+          python -m app.main --screen operation --op audit_benford_law --shot shots-ci/benford.png
+          python -m app.main --screen ai --demo-ai --shot shots-ci/ai.png
+
+      - name: Build app (PyInstaller)
+        run: pyinstaller caatmaster_qml.spec --noconfirm
+
+      - name: Packaged app starts and renders
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist/CaatMaster/CaatMaster.exe -ArgumentList "--screen","workspace","--sample","--shot","$PWD/shots-ci/frozen.png" -PassThru -Wait
+          if (-not (Test-Path shots-ci/frozen.png)) { throw "packaged app did not render (exit $($p.ExitCode))" }
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          } else { $iscc = "iscc" }
+          if (-not (Test-Path $iscc) -and $iscc -ne "iscc") { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /DAppVersion=1.0.${{ github.run_number }} installer/CaatMaster.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaatMaster-Setup
+          path: dist/CaatMaster-Setup-*.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-windows
+          path: shots-ci/

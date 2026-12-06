@@ -7,18 +7,24 @@ It is wired to the real engine: the grid shows a Polars dataset through a Python
 column dialog previews and applies the engine's `split_columns_by_delimiter` operation as a
 pipeline step, and the SQL screen runs DuckDB through `services.sql_query_service`.
 
-## Run
+## Install (Windows)
+
+Download `CaatMaster-Setup-*.exe` from the latest successful **build** run (Actions → build → artifacts) and run it. It installs for the current user only (no administrator rights), adds Start menu and desktop shortcuts, opens `.caat` files, and uninstalls cleanly from *Settings → Apps*.
+
+## Run from source
 
 ```powershell
 git clone --recurse-submodules https://github.com/onyekaugochukwu/caatmaster_qml
 cd caatmaster_qml
 pip install -r requirements.txt
-python -m app.main                       # opens on Home
+python -m app.main                       # opens on Home (resumes the last project)
 python -m app.main --theme studio_dark   # or fluent_dark, ledger
 ```
 
 Switch themes live from the drop-down in the title bar. The rail opens **Data** (workspace),
 **SQL** and **Components** (the design-system gallery); **Split column** opens the dialog.
+
+Build the installer yourself: `pip install pyinstaller`, `pyinstaller caatmaster_qml.spec --noconfirm`, then `iscc installer\CaatMaster.iss` (Inno Setup 6).
 
 Screenshots without a display: `python -m app.main --screen split --theme ledger --shot out.png`
 (`--screen` is `home`, `workspace`, `split`, `sql`, `gallery`, `operation --op <id>` or `palette`; `--sample` opens the sample project, `--open x.caat` a saved one).
@@ -32,7 +38,7 @@ Screenshots without a display: `python -m app.main --screen split --theme ledger
 | 3 | AI assistant drawer (Ctrl J): answers from real data, read-only SQL, charts, proposed steps/datasets that need approval; provider settings; AI operations preview on 10 rows | done |
 | 4 | Tests library; engine analysis reports (Benford chart, MAD verdict, tables) in the live preview and per step; IFRS 9/15/16, IAS 2/12/21/36/37, SOX, COSO wizards (column-role mapping, thresholds, conflict tables with templates); Findings across datasets | done |
 | 5 | Charts (14 engine chart types, rendered in the app theme, pin to report); engagement report (PDF, web page, Excel workbook) from overview, parameters, datasets, audit trail, test reports, findings and charts; Settings (themes, AI providers and activity log, ML models, sign-in, about); optional sign-in | done |
-| 6 | Windows packaging and CI | next |
+| 6 | Windows: PyInstaller folder build, one-click per-user installer (no admin; Start menu, desktop, .caat association; clean uninstall), CI that runs the smoke tests, renders every screen and launches the packaged app | done |
 
 Tests: `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) , `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO) and `python tests/smoke_reports.py` (charts and report exports).
 
