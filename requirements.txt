@@ -1,0 +1,15 @@
+# UI
+PySide6>=6.7
+# Engine (vendor/caatmaster_pyside/src): same dependencies as the desktop app's core/ and services/
+polars>=1.0.0,<2.0.0
+pyarrow>=14.0.0
+duckdb>=0.9.0
+numpy>=1.24.0
+pandas>=2.1.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+statsmodels>=0.14.0
+sqlalchemy>=2.0.23
+passlib[argon2]>=1.7.4
+pyjwt>=2.8.0
+openpyxl>=3.1.0
