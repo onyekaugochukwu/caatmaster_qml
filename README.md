@@ -31,10 +31,10 @@ Screenshots without a display: `python -m app.main --screen split --theme ledger
 | 2 | Every registry operation through one schema-driven dialog with live preview; step enable/move/delete; command palette (Ctrl K); column menu; SQL over all datasets with editable parameters; export | done |
 | 3 | AI assistant drawer (Ctrl J): answers from real data, read-only SQL, charts, proposed steps/datasets that need approval; provider settings; AI operations preview on 10 rows | done |
 | 4 | Tests library; engine analysis reports (Benford chart, MAD verdict, tables) in the live preview and per step; IFRS 9/15/16, IAS 2/12/21/36/37, SOX, COSO wizards (column-role mapping, thresholds, conflict tables with templates); Findings across datasets | done |
-| 5 | Visualizations, dashboard, reports, ML models, settings, login | next |
-| 6 | Windows packaging and CI | |
+| 5 | Charts (14 engine chart types, rendered in the app theme, pin to report); engagement report (PDF, web page, Excel workbook) from overview, parameters, datasets, audit trail, test reports, findings and charts; Settings (themes, AI providers and activity log, ML models, sign-in, about); optional sign-in | done |
+| 6 | Windows packaging and CI | next |
 
-Tests: `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) and `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO).
+Tests: `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) , `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO) and `python tests/smoke_reports.py` (charts and report exports).
 
 ## What's here
 

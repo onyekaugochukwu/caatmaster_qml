@@ -89,5 +89,9 @@ class ThemeBridge(QObject):
             self._name = name
             self.changed.emit()
 
+    @Slot(str, result="QVariantMap")
+    def preview(self, name: str):
+        return THEMES.get(name, THEMES[self._name])
+
     def colors(self) -> dict:
         return THEMES[self._name]

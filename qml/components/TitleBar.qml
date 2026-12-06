@@ -76,7 +76,7 @@ Rectangle {
             MouseArea { id: svma; anchors.fill: parent; hoverEnabled: true; enabled: backend.dirty; cursorShape: Qt.PointingHandCursor; onClicked: root.saveRequested() }
         }
         Rectangle { width: 28; height: 28; radius: 14; color: theme.t.accentSoft; anchors.verticalCenter: parent.verticalCenter
-            Text { anchors.centerIn: parent; text: "AO"; color: theme.t.accentText; font.family: theme.t.fontUi; font.pixelSize: 11; font.weight: Font.DemiBold } }
+            Text { anchors.centerIn: parent; text: backend.userInitials; color: theme.t.accentText; font.family: theme.t.fontUi; font.pixelSize: 11; font.weight: Font.DemiBold } }
         Row {
             height: parent.height
             Repeater {

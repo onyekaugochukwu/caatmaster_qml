@@ -19,8 +19,7 @@ import polars as pl
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtQuick import QQuickTextDocument
 
-from .ai import AiMixin
-from .ops import OpsMixin
+from .viz import VizMixin
 from .models import DictListModel, PolarsTableModel, column_profiles, numeric_kind
 from .sql_highlighter import SqlHighlighter
 
@@ -84,7 +83,7 @@ def _fmt_value(v) -> str:
     return str(v)
 
 
-class Backend(AiMixin):
+class Backend(VizMixin):
     projectChanged = Signal()
     datasetChanged = Signal()
     previewChanged = Signal()
@@ -129,6 +128,7 @@ class Backend(AiMixin):
         self._busy = ""
         self._init_ops()
         self._init_ai()
+        self._init_viz()
 
     # ================================================================ project
     @property

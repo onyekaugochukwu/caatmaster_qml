@@ -74,6 +74,9 @@ Window {
               : win.screen === "sql" ? [backend.projectName, "SQL"]
               : win.screen === "tests" ? [backend.projectName, "Tests"]
               : win.screen === "findings" ? [backend.projectName, "Findings"]
+              : win.screen === "charts" ? [backend.projectName, "Charts"]
+              : win.screen === "reports" ? [backend.projectName, "Report"]
+              : win.screen === "settings" ? ["Settings"]
               : win.screen === "gallery" ? ["Design system", "Components"]
               : [backend.projectName, backend.datasetName].filter(function(s){ return s !== "" })
         onSearchRequested: palette.open()
@@ -105,8 +108,9 @@ Window {
             { key: "home", label: "Home", icon: "home" },
             { key: "data", label: "Data", icon: "database" },
             { key: "sql", label: "SQL", icon: "code" },
-            { key: "tests", label: "Tests", icon: "chart" },
+            { key: "tests", label: "Tests", icon: "check" },
             { key: "findings", label: "Findings", icon: "flag", badge: backend.findings.length ? String(backend.findings.length) : "" },
+            { key: "charts", label: "Charts", icon: "chart" },
             { key: "reports", label: "Reports", icon: "file" },
             { key: "ai", label: "AI assistant", icon: "sparkle" }
         ]
@@ -115,8 +119,7 @@ Window {
             if (key === "data") go("workspace")
             else if (key === "home" || key === "sql" || key === "gallery") go(key)
             else if (key === "ai") aiPanel.shown = !aiPanel.shown
-            else if (key === "tests" || key === "findings") go(key)
-            else toast.show("Coming in a later stage of the build", "info")
+            else go(key)
         }
     }
 
@@ -151,6 +154,9 @@ Window {
         TestsScreen { anchors.fill: parent; visible: win.screen === "tests"
                       onRunTest: function(op) { win.openOperation(op, {}) }
                       onOpenReport: function(id, n) { backend.openStepReport(id, n) } }
+        ChartsScreen { anchors.fill: parent; visible: win.screen === "charts" }
+        ReportsScreen { anchors.fill: parent; visible: win.screen === "reports" }
+        SettingsScreen { anchors.fill: parent; visible: win.screen === "settings"; onAiSettingsRequested: aiSettings.open() }
         FindingsScreen { anchors.fill: parent; visible: win.screen === "findings"
                          onOpenReport: function(id, n) { backend.openStepReport(id, n) } }
         AiPanel { id: aiPanel; height: parent.height; z: 20; onSettingsRequested: aiSettings.open() }
@@ -202,6 +208,7 @@ Window {
         onAccepted: { backend.saveProjectAs(String(selectedFile)); if (after && !backend.dirty) after(); after = null }
     }
 
+    SignInScreen { anchors.fill: parent; z: 90; visible: backend.signInRequired && !screenshotMode }
     Toast { id: toast; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 28; z: 100 }
     Connections { target: backend; function onToast(msg, kind) { toast.show(msg, kind) } }
 
