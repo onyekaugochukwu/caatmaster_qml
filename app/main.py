@@ -22,15 +22,17 @@ def _add_engine_to_path():
 
 
 def main(argv=None) -> int:
+    os.environ.setdefault("MPLBACKEND", "Agg")   # charts are rendered to PNG, often off the GUI thread
     parser = argparse.ArgumentParser()
     parser.add_argument("--theme", default="fluent_light")
-    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette"])
+    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette", "ai", "aisettings"])
     parser.add_argument("--shot", help="Render to this PNG and exit")
     parser.add_argument("--size", default="1440x900")
     parser.add_argument("--software", action="store_true", help="Force the software renderer")
     parser.add_argument("--sample", action="store_true", help="Open the sample project")
     parser.add_argument("--open", help="Open this .caat project")
     parser.add_argument("--op", default="", help="Operation id for --screen operation")
+    parser.add_argument("--demo-ai", action="store_true", help="Scripted AI conversation (for screenshots)")
     parser.add_argument("--demo-split", action="store_true", help="Apply a split step first (for screenshots)")
     args = parser.parse_args(argv)
 
@@ -64,10 +66,24 @@ def main(argv=None) -> int:
     theme.changed.connect(backend.refreshHighlighters)
     if args.open:
         backend.openProject(args.open)
-    elif args.sample or args.screen not in ("home", "palette"):
+    elif args.sample or args.screen not in ("home", "palette", "aisettings"):
         backend.openSampleProject()
     if args.demo_split:
         backend.applySplit("Description", "Custom", " – ", 1, "desc_item", "desc_site")
+
+    if args.demo_ai:
+        from .demo_ai import install
+        install(backend.ai_manager)
+        backend.aiChanged.emit()
+        queue = ["How many self-approved journals are there?", "Filter to journals just under the 5m limit",
+                 "chart totals by account", "make a dataset of the near-limit consulting journals"]
+
+        def pump():
+            if queue and not backend.aiBusy:
+                backend.sendAi(queue.pop(0))
+            if queue:
+                QTimer.singleShot(120, pump)
+        QTimer.singleShot(200, pump)
 
     engine = QQmlApplicationEngine()
     engine.addImageProvider("icon", IconProvider())
@@ -82,6 +98,7 @@ def main(argv=None) -> int:
     ctx.setContextProperty("opPreviewModel", backend.opPreview)
     ctx.setContextProperty("sqlModel", backend.sqlResult)
     ctx.setContextProperty("sqlProfileModel", backend.sqlProfiles)
+    ctx.setContextProperty("chatModel", backend.chat)
     w, h = (int(x) for x in args.size.split("x"))
     ctx.setContextProperty("initialScreen", args.screen)
     ctx.setContextProperty("initialOp", args.op)

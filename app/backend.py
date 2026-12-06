@@ -19,6 +19,7 @@ import polars as pl
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtQuick import QQuickTextDocument
 
+from .ai import AiMixin
 from .ops import OpsMixin
 from .models import DictListModel, PolarsTableModel, column_profiles, numeric_kind
 from .sql_highlighter import SqlHighlighter
@@ -70,9 +71,9 @@ def sample_vendors(seed: int = 11) -> pl.DataFrame:
 
 
 def sql_name(name: str) -> str:
-    """Dataset name → SQL table name (as the desktop app registers them)."""
-    s = re.sub(r"\W+", "_", name.strip()).strip("_").lower()
-    return s if s and not s[0].isdigit() else f"t_{s}"
+    """Dataset name → SQL table name, exactly as the engine registers it."""
+    from services.sql_query_service import sanitize_table_name
+    return sanitize_table_name(name)
 
 
 def _fmt_value(v) -> str:
@@ -83,7 +84,7 @@ def _fmt_value(v) -> str:
     return str(v)
 
 
-class Backend(OpsMixin):
+class Backend(AiMixin):
     projectChanged = Signal()
     datasetChanged = Signal()
     previewChanged = Signal()
@@ -123,6 +124,7 @@ class Backend(OpsMixin):
         self._inspect_col = ""
         self._busy = ""
         self._init_ops()
+        self._init_ai()
 
     # ================================================================ project
     @property
@@ -143,6 +145,7 @@ class Backend(OpsMixin):
         if first is None and project.datasets:
             first = project.list_datasets()[0]
         self.dataset = first
+        self._attach_ai()
         self.projectChanged.emit()
         self._refresh()
 
@@ -348,6 +351,7 @@ class Backend(OpsMixin):
             ds.transformation_pipeline.set_parameters(self.project.parameters)
             self.project.add_dataset(ds)
             self.dataset = ds
+            self._attach_ai()
             self._mark_dirty()
             self._refresh()
             self.toast.emit(f"Imported {ds.name} · {df.height:,} rows × {df.width} columns", "success")
@@ -371,6 +375,7 @@ class Backend(OpsMixin):
         ds.transformation_pipeline.set_parameters(self.project.parameters)
         self.project.add_dataset(ds)
         self.dataset = ds
+        self._attach_ai()
         self._mark_dirty()
         self._refresh()
         return ds
@@ -522,6 +527,13 @@ class Backend(OpsMixin):
             return f"{p.get('column')} at “{d}” · {where} delimiter"
         if op == "rename_columns":
             return ", ".join(f"{r['old_name']} → {r['new_name']}" for r in p.get("renames", []))
+        if p.get("conditions") and isinstance(p["conditions"], list):
+            def fmt(c):
+                v = c.get("value", "")
+                v = ", ".join(map(str, v)) if isinstance(v, list) else (f"{v:,}" if isinstance(v, (int, float)) else str(v))
+                return f"{c.get('column')} {c.get('operator', '').replace('_', ' ')} {v}".strip()
+            joiner = f" {p.get('combine_operator', 'AND')} "
+            return joiner.join(fmt(c) for c in p["conditions"] if isinstance(c, dict))
         if op == "sql_query":
             q = " ".join(str(p.get("query", "")).split())
             return q[:80] + ("…" if len(q) > 80 else "")
@@ -871,7 +883,7 @@ class Backend(OpsMixin):
         if not self.pipeline:
             return
         try:
-            q = re.sub(rf"\b{re.escape(self.datasetSqlName)}\b", "df", query)
+            q = re.sub(rf"\b{re.escape(self.datasetSqlName)}\b", "df", query, flags=re.IGNORECASE)
             self.add_step("sql_query", {"query": q})
         except Exception as e:
             self.toast.emit(f"Couldn't add the query as a step: {e}", "error")

@@ -161,6 +161,26 @@ class DictListModel(QAbstractListModel):
         self._items = list(items)
         self.endResetModel()
 
+    @property
+    def items(self) -> List[Dict[str, Any]]:
+        return self._items
+
+    def append(self, item: Dict[str, Any]):
+        n = len(self._items)
+        self.beginInsertRows(QModelIndex(), n, n)
+        self._items.append(item)
+        self.endInsertRows()
+
+    def update_row(self, row: int, **changes):
+        self._items[row] = {**self._items[row], **changes}
+        ix = self.index(row, 0)
+        self.dataChanged.emit(ix, ix)
+
+    def remove_row(self, row: int):
+        self.beginRemoveRows(QModelIndex(), row, row)
+        del self._items[row]
+        self.endRemoveRows()
+
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self._items)
 

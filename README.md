@@ -29,8 +29,8 @@ Screenshots without a display: `python -m app.main --screen split --theme ledger
 |---|---|---|
 | 1 | Projects (.caat open/save, recent, unsaved-changes guard), import CSV/Excel/JSON/Parquet/text, dataset tree, Home | done |
 | 2 | Every registry operation through one schema-driven dialog with live preview; step enable/move/delete; command palette (Ctrl K); column menu; SQL over all datasets with editable parameters; export | done |
-| 3 | AI assistant panel and AI operations | next |
-| 4 | Audit & analysis wizards (Benford, sampling, IFRS/IAS, SOX, COSO) | |
+| 3 | AI assistant drawer (Ctrl J): answers from real data, read-only SQL, charts, proposed steps/datasets that need approval; provider settings; AI operations preview on 10 rows | done |
+| 4 | Audit & analysis wizards (Benford, sampling, IFRS/IAS, SOX, COSO) | next |
 | 5 | Visualizations, dashboard, reports, ML models, settings, login | |
 | 6 | Windows packaging and CI | |
 

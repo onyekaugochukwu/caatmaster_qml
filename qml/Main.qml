@@ -14,7 +14,7 @@ Window {
     color: theme.t.app
     title: backend.hasProject ? backend.projectName + (backend.dirty ? " •" : "") + " – CaatMaster" : "CaatMaster"
 
-    property string screen: ["split", "operation", "palette"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
+    property string screen: ["split", "operation", "palette", "ai", "aisettings"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
     property bool closing: false
 
     // ------------------------------------------------------------ commands
@@ -49,6 +49,7 @@ Window {
     }
 
     Shortcut { sequence: "Ctrl+K"; onActivated: palette.open() }
+    Shortcut { sequence: "Ctrl+J"; onActivated: aiPanel.shown = !aiPanel.shown }
     Shortcut { sequence: "Ctrl+S"; onActivated: win.save() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: saveDialog.open() }
     Shortcut { sequence: "Ctrl+O"; onActivated: win.run("action", "open") }
@@ -97,7 +98,7 @@ Window {
     NavRail {
         id: rail
         anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
-        current: win.screen === "workspace" ? "data" : win.screen
+        current: aiPanel.shown ? "ai" : win.screen === "workspace" ? "data" : win.screen
         items: [
             { key: "home", label: "Home", icon: "home" },
             { key: "data", label: "Data", icon: "database" },
@@ -111,6 +112,7 @@ Window {
         onActivated: function(key) {
             if (key === "data") go("workspace")
             else if (key === "home" || key === "sql" || key === "gallery") go(key)
+            else if (key === "ai") aiPanel.shown = !aiPanel.shown
             else toast.show("Coming in a later stage of the build", "info")
         }
     }
@@ -143,11 +145,12 @@ Window {
         }
         SqlScreen { anchors.fill: parent; visible: win.screen === "sql" }
         GalleryScreen { anchors.fill: parent; visible: win.screen === "gallery" }
+        AiPanel { id: aiPanel; height: parent.height; z: 20; onSettingsRequested: aiSettings.open() }
     }
 
     // ------------------------------------------------------------ dialogs
     Rectangle { anchors.fill: parent; color: theme.t.scrim; z: 50
-                visible: splitDialog.visible || opDialog.visible || newProject.visible || prompt.visible || unsaved.visible || importer.confirming
+                visible: splitDialog.visible || opDialog.visible || aiSettings.visible || newProject.visible || prompt.visible || unsaved.visible || importer.confirming
                 MouseArea { anchors.fill: parent } }
 
     SplitColumnDialog { id: splitDialog }
@@ -168,6 +171,9 @@ Window {
             Btn { text: "Save"; kind: "primary"; onClicked: { unsaved.close(); win.save(unsaved.next) } }
         ]
     }
+    AiSettingsDialog { id: aiSettings }
+    Connections { target: backend
+        function onAiOpenOperation(op, params, mid) { opDialog.aiMessageId = mid; win.openOperation(op, params) } }
     CommandPalette { id: palette; onCommand: function(kind, key) { win.run(kind, key) } }
 
     FileDialog {
@@ -192,6 +198,8 @@ Window {
     Component.onCompleted: {
         if (initialScreen === "split") splitDialog.open()
         else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
+        else if (initialScreen === "ai") aiPanel.shown = true
+        else if (initialScreen === "aisettings") aiSettings.open()
     }
     Timer { running: screenshotMode && initialScreen === "palette"; interval: 300; onTriggered: palette.open() }
 }

@@ -14,6 +14,8 @@ Modal {
     property var values: ({})
     property int rev: 0               // bumps when values change, for bindings
     property bool asNewDataset: false
+    property string aiMessageId: ""
+    onClosed: aiMessageId = ""
     title: info.name || ""
     subtitle: (info.category || "") + "  ·  " + backend.datasetName + "  ·  " + backend.rowCount.toLocaleString(Qt.locale("en_US"), "f", 0) + " rows"
     iconName: info.icon || "sliders"
@@ -39,13 +41,15 @@ Modal {
             else if (f.kind === "renames") v[f.key] = [{ old_name: backend.inspectColumn, new_name: "" }]
             else if (f.kind === "mapping") v[f.key] = [{ from: "", to: "" }]
         }
-        values = v; rev++
+        backend.clearOpPreview()
+        values = v; rev++; aiPreviewed = false
         newName.text = ""
         open()
         previewTimer.restart()
     }
     function guessColumn(f, cols) {
-        var want = /date|time|period/i.test(f.key + f.label) || info.category === "Date & time" ? "date"
+        var want = /text|name|description|label|category/i.test(f.label) || info.category === "Text" || info.category === "AI" ? "text"
+                 : /date|time|period/i.test(f.key + f.label) || info.category === "Date & time" ? "date"
                  : /amount|value|number|numeric|target|score|debit|credit|revenue|cost/i.test(f.key + f.label) || /Number|Statistics|Machine/.test(info.category) ? "num" : ""
         var insp = backend.inspectColumn
         for (var i = 0; i < cols.length; i++) if (cols[i].name === insp && (want === "" || cols[i].kind === want)) return insp
@@ -64,7 +68,11 @@ Modal {
     function setValue(k, v) { var o = values; o[k] = v; values = o; rev++; previewTimer.restart() }
     function rightColumns() { rev; return values.right_dataset ? backend.datasetColumns(values.right_dataset) : [] }
 
-    Timer { id: previewTimer; interval: 260; onTriggered: if (root.opId) backend.previewOperation(root.opId, root.values) }
+    property bool aiOp: info.kind === "ai"
+    property bool aiPreviewed: false
+    Timer { id: previewTimer; interval: 260
+            onTriggered: if (root.opId && !root.aiOp) backend.previewOperation(root.opId, root.values) }
+    function runAiPreview() { aiPreviewed = true; backend.previewOperation(root.opId, root.values) }
 
     footer: [
         Segmented { visible: root.info.kind !== "dataset"; model: ["Add as step", "New dataset"]; currentIndex: root.asNewDataset ? 1 : 0
@@ -73,8 +81,10 @@ Modal {
                 placeholderText: "New dataset name" },
         Btn { text: "Cancel"; onClicked: root.close() },
         Btn { text: root.asNewDataset || root.info.kind === "dataset" ? "Create dataset" : "Apply"; kind: "primary"; iconName: "check"
-              enabled: backend.opPreviewError === ""
-              onClicked: if (backend.applyOperation(root.opId, root.values, root.asNewDataset, newName.text)) root.close() }
+              enabled: root.aiOp ? (backend.aiConfigured && root.aiPreviewed && backend.opPreviewError === "") : backend.opPreviewError === ""
+              onClicked: if (backend.applyOperation(root.opId, root.values, root.asNewDataset, newName.text)) {
+                  if (root.aiMessageId !== "") backend.markAiProposal(root.aiMessageId, true)
+                  root.close() } }
     ]
 
     RowLayout {
@@ -123,7 +133,10 @@ Modal {
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 Text { text: "Live preview"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 15; font.weight: Font.DemiBold }
-                Text { text: backend.opPreviewInfo.sampled ? "first 20,000 rows" : "whole dataset"; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 12 }
+                Text { text: root.aiOp ? "first " + (backend.opPreviewInfo.sampleRows || 10) + " rows · each row is one AI call"
+                           : backend.opPreviewInfo.sampled ? "first 20,000 rows" : "whole dataset"; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 12 }
+                Btn { visible: root.aiOp; text: root.aiPreviewed ? "Preview again" : "Preview on 10 rows"; compact: true; kind: "soft"; iconName: "sparkle"
+                      enabled: backend.aiConfigured; onClicked: root.runAiPreview() }
                 Item { Layout.fillWidth: true }
                 Chip { visible: backend.opPreviewError === "" && backend.opPreviewInfo.rowsAfter !== undefined
                        tone: backend.opPreviewInfo.rowsAfter === backend.opPreviewInfo.rowsBefore ? "outline" : "accent"
@@ -139,17 +152,21 @@ Modal {
                        font.family: theme.t.fontUi; font.pixelSize: 11 }
             }
             Rectangle {
-                visible: backend.opPreviewError !== ""
+                visible: backend.opPreviewError !== "" && (!root.aiOp || root.aiPreviewed)
                 Layout.fillWidth: true; implicitHeight: et.implicitHeight + 22; radius: theme.t.radiusMd
                 color: theme.t.dangerSoft
                 Icon { x: 12; y: 12; name: "alert"; size: 15; color: theme.t.dangerText }
                 Text { id: et; x: 36; y: 11; width: parent.width - 48; wrapMode: Text.Wrap; text: backend.opPreviewError
                        color: theme.t.dangerText; font.family: theme.t.fontUi; font.pixelSize: 12; maximumLineCount: 5; elide: Text.ElideRight }
             }
+            Text { visible: root.aiOp && !root.aiPreviewed; Layout.fillWidth: true; wrapMode: Text.Wrap
+                   text: backend.aiConfigured ? "AI operations call your AI provider once per row, so the preview only runs when you ask for it."
+                                              : "Connect an AI provider (Assistant → settings) to run AI operations."
+                   color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13 }
             DataGrid {
                 id: pgrid
                 Layout.fillWidth: true; Layout.fillHeight: true
-                visible: backend.opPreviewError === ""
+                visible: backend.opPreviewError === "" && (!root.aiOp || root.aiPreviewed)
                 model: opPreviewModel
                 profiles: backend.opPreviewColumnProfiles
                 Connections { target: backend; function onOpPreviewChanged() {
@@ -160,7 +177,7 @@ Modal {
                     var n = backend.opPreviewInfo.newColumns || []
                     var i = names.indexOf(n[n.length - 1]); if (i >= 0) pgrid.revealColumn(i) } }
             }
-            Item { Layout.fillHeight: true; visible: backend.opPreviewError !== "" }
+            Item { Layout.fillHeight: true; visible: backend.opPreviewError !== "" || (root.aiOp && !root.aiPreviewed) }
         }
     }
 

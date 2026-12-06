@@ -262,8 +262,11 @@ class OpsMixin(QObject):
         try:
             params = self._coerce(op_id, dict(values))
             frame = self._frame
-            sampled = frame.height > 200_000 and op_id not in MULTI_DATASET_OPS
-            if sampled:
+            is_ai = self._registry[op_id]["category"] == "ai"
+            sampled = (frame.height > 200_000 and op_id not in MULTI_DATASET_OPS) or is_ai
+            if is_ai:
+                frame = frame.head(10)       # each row is an LLM call: preview a handful only
+            elif sampled:
                 frame = frame.head(20_000)
             t0 = time.perf_counter()
             out, extra = self._run(op_id, params, frame)
@@ -279,11 +282,17 @@ class OpsMixin(QObject):
             self._op_preview_info = {
                 "rowsBefore": frame.height, "rowsAfter": out.height, "colsBefore": frame.width,
                 "colsAfter": out.width, "newColumns": new_cols, "removedColumns": removed,
-                "ms": round(ms), "sampled": sampled, "datasets": len(extra)}
+                "ms": round(ms), "sampled": sampled, "sampleRows": frame.height, "datasets": len(extra)}
         except Exception as e:
             self.opPreview.set_frame(pl.DataFrame())
             self._op_profiles = []
             self._op_preview_error = str(e)
+        self.opPreviewChanged.emit()
+
+    @Slot()
+    def clearOpPreview(self):
+        self._op_preview_info, self._op_preview_error, self._op_profiles = {}, "", []
+        self.opPreview.set_frame(pl.DataFrame())
         self.opPreviewChanged.emit()
 
     @Property("QVariantMap", notify=opPreviewChanged)
