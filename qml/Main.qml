@@ -1,7 +1,9 @@
 import QtQuick
 import QtQuick.Window
+import QtQuick.Dialogs
 import "components"
 import "screens"
+import "dialogs"
 
 Window {
     id: win
@@ -10,17 +12,86 @@ Window {
     visible: true
     flags: Qt.Window | Qt.FramelessWindowHint
     color: theme.t.app
-    title: "CaatMaster"
+    title: backend.hasProject ? backend.projectName + (backend.dirty ? " •" : "") + " – CaatMaster" : "CaatMaster"
 
-    property string screen: initialScreen === "split" ? "workspace" : initialScreen
+    property string screen: ["split", "operation", "palette"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
+    property bool closing: false
 
+    // ------------------------------------------------------------ commands
+    function go(s) { win.screen = s }
+    function openOperation(op, preset) {
+        if (!backend.hasDataset) { toast.show("Import or open a dataset first", "info"); return }
+        if (op === "split_columns_by_delimiter") { splitDialog.open(); return }
+        if (op === "sql_query") { go("sql"); return }
+        opDialog.openFor(op, preset || {})
+    }
+    function save(after) {
+        if (!backend.hasProject) return
+        if (backend.saveProject()) { if (after) after() } else { saveDialog.after = after || null; saveDialog.open() }
+    }
+    function confirmDiscard(next) {
+        if (!backend.hasProject || !backend.dirty) { next(); return }
+        unsaved.next = next; unsaved.open()
+    }
+    function run(kind, key) {
+        if (kind === "op") openOperation(key, {})
+        else if (kind === "dataset") { backend.selectDataset(key); go("workspace") }
+        else if (kind === "screen") go(key)
+        else if (kind === "theme") theme.setTheme(key)
+        else if (key === "import") importer.start()
+        else if (key === "save") save()
+        else if (key === "saveAs") saveDialog.open()
+        else if (key === "open") confirmDiscard(function() { openDialog.open() })
+        else if (key === "new") confirmDiscard(function() { newProject.open() })
+        else if (key === "close") confirmDiscard(function() { backend.closeProject(); go("home") })
+        else if (key === "undo") backend.undoStep()
+        else if (key === "quit") win.close()
+    }
+
+    Shortcut { sequence: "Ctrl+K"; onActivated: palette.open() }
+    Shortcut { sequence: "Ctrl+S"; onActivated: win.save() }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: saveDialog.open() }
+    Shortcut { sequence: "Ctrl+O"; onActivated: win.run("action", "open") }
+    Shortcut { sequence: "Ctrl+N"; onActivated: win.run("action", "new") }
+    Shortcut { sequence: "Ctrl+I"; onActivated: importer.start() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: win.screen === "workspace"; onActivated: backend.undoStep() }
+
+    onClosing: function(close) {
+        if (!win.closing && backend.hasProject && backend.dirty && !screenshotMode) {
+            close.accepted = false
+            unsaved.next = function() { win.closing = true; win.close() }
+            unsaved.open()
+        }
+    }
+
+    // ------------------------------------------------------------ chrome
     TitleBar {
         id: titleBar
         width: parent.width
         window: win
-        crumbs: win.screen === "sql" ? ["Acme Foods Plc", "FY2026 GL Audit", "SQL"]
+        crumbs: !backend.hasProject ? [] : win.screen === "home" ? [backend.clientName, backend.projectName].filter(function(s){ return s !== "" })
+              : win.screen === "sql" ? [backend.projectName, "SQL"]
               : win.screen === "gallery" ? ["Design system", "Components"]
-              : ["Acme Foods Plc", "FY2026 GL Audit", backend.datasetName]
+              : [backend.projectName, backend.datasetName].filter(function(s){ return s !== "" })
+        onSearchRequested: palette.open()
+        onSaveRequested: win.save()
+        onMenuRequested: function(item) { appMenu.openBelow(item) }
+    }
+    MenuPopup {
+        id: appMenu
+        menuWidth: 250
+        items: [
+            { key: "new", label: "New project…", icon: "plus", hint: "Ctrl N" },
+            { key: "open", label: "Open project…", icon: "folder-open", hint: "Ctrl O" },
+            { key: "save", label: "Save", icon: "save", hint: "Ctrl S", disabled: !backend.hasProject },
+            { key: "saveAs", label: "Save as…", icon: "save", hint: "Ctrl Shift S", disabled: !backend.hasProject },
+            { separator: true },
+            { key: "import", label: "Import data…", icon: "upload", hint: "Ctrl I" },
+            { separator: true },
+            { key: "close", label: "Close project", icon: "x", disabled: !backend.hasProject },
+            { key: "quit", label: "Exit", icon: "log-out" }
+        ]
+        onTriggered: function(key) { win.run("action", key) }
     }
 
     NavRail {
@@ -32,33 +103,95 @@ Window {
             { key: "data", label: "Data", icon: "database" },
             { key: "sql", label: "SQL", icon: "code" },
             { key: "tests", label: "Tests", icon: "chart" },
-            { key: "findings", label: "Findings", icon: "flag", badge: "3" },
+            { key: "findings", label: "Findings", icon: "flag" },
             { key: "reports", label: "Reports", icon: "file" },
             { key: "ai", label: "AI assistant", icon: "sparkle" }
         ]
         bottomItems: [ { key: "gallery", label: "Components", icon: "sliders" }, { key: "settings", label: "Settings", icon: "settings" } ]
         onActivated: function(key) {
-            if (key === "data") win.screen = "workspace"
-            else if (key === "sql" || key === "gallery") win.screen = key
-            else toast.show("Not part of this prototype yet", "info")
+            if (key === "data") go("workspace")
+            else if (key === "home" || key === "sql" || key === "gallery") go(key)
+            else toast.show("Coming in a later stage of the build", "info")
         }
     }
 
     Item {
         anchors.left: rail.right; anchors.right: parent.right; anchors.top: titleBar.bottom; anchors.bottom: parent.bottom
-        WorkspaceScreen { anchors.fill: parent; visible: win.screen === "workspace"; onSplitRequested: splitDialog.open() }
+        HomeScreen {
+            anchors.fill: parent; visible: win.screen === "home"
+            onNewProject: win.run("action", "new")
+            onOpenProject: win.run("action", "open")
+            onImportData: importer.start()
+            onOpenRecent: function(path) { win.confirmDiscard(function() { backend.openProject(path); if (backend.hasProject) go("workspace") }) }
+            onContinueWork: go("workspace")
+        }
+        WorkspaceScreen {
+            anchors.fill: parent; visible: win.screen === "workspace"
+            onSplitRequested: splitDialog.open()
+            onOperationRequested: function(op, preset) { win.openOperation(op, preset) }
+            onImportRequested: importer.start()
+            onSqlRequested: go("sql")
+            onRenameRequested: function(id, name) {
+                prompt.title = "Rename dataset"; prompt.message = ""; prompt.inputLabel = "Name"; prompt.inputText = name
+                prompt.confirmText = "Rename"; prompt.danger = false
+                prompt.onAcceptedFn = function(t) { backend.renameDataset(id, t) }; prompt.open() }
+            onDeleteRequested: function(id, name) {
+                prompt.title = "Delete " + name + "?"; prompt.inputLabel = ""
+                prompt.message = "The dataset and its steps are removed from this project. Source files on disk are not touched."
+                prompt.confirmText = "Delete"; prompt.danger = true
+                prompt.onAcceptedFn = function() { backend.deleteDataset(id) }; prompt.open() }
+        }
         SqlScreen { anchors.fill: parent; visible: win.screen === "sql" }
         GalleryScreen { anchors.fill: parent; visible: win.screen === "gallery" }
     }
 
-    // Dimmed backdrop behind dialogs (drawn in the window, under the popup layer).
-    Rectangle { anchors.fill: parent; color: theme.t.scrim; visible: splitDialog.visible; z: 50
+    // ------------------------------------------------------------ dialogs
+    Rectangle { anchors.fill: parent; color: theme.t.scrim; z: 50
+                visible: splitDialog.visible || opDialog.visible || newProject.visible || prompt.visible || unsaved.visible || importer.confirming
                 MouseArea { anchors.fill: parent } }
 
     SplitColumnDialog { id: splitDialog }
+    OperationDialog { id: opDialog }
+    NewProjectDialog { id: newProject; onClosed: if (backend.hasProject && win.screen === "home") go("workspace") }
+    ImportDialog { id: importer; anchors.fill: parent }
+    PromptDialog { id: prompt; property var onAcceptedFn: null; onAccepted: function(t) { if (onAcceptedFn) onAcceptedFn(t) } }
+    Modal {
+        id: unsaved
+        property var next: null
+        width: 480; height: 210
+        title: "Save changes to " + backend.projectName + "?"
+        subtitle: "Your changes will be lost if you don't save them."
+        iconName: "save"
+        footer: [
+            Btn { text: "Don't save"; onClicked: { unsaved.close(); if (unsaved.next) unsaved.next() } },
+            Btn { text: "Cancel"; onClicked: unsaved.close() },
+            Btn { text: "Save"; kind: "primary"; onClicked: { unsaved.close(); win.save(unsaved.next) } }
+        ]
+    }
+    CommandPalette { id: palette; onCommand: function(kind, key) { win.run(kind, key) } }
+
+    FileDialog {
+        id: openDialog
+        title: "Open project"
+        nameFilters: ["CaatMaster projects (*.caat)", "Exported projects (*.zip *.json)", "All files (*)"]
+        onAccepted: { backend.openProject(String(selectedFile)); if (backend.hasProject) go("workspace") }
+    }
+    FileDialog {
+        id: saveDialog
+        property var after: null
+        title: "Save project as"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "caat"
+        nameFilters: ["CaatMaster projects (*.caat)"]
+        onAccepted: { backend.saveProjectAs(String(selectedFile)); if (after && !backend.dirty) after(); after = null }
+    }
 
     Toast { id: toast; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 28; z: 100 }
     Connections { target: backend; function onToast(msg, kind) { toast.show(msg, kind) } }
 
-    Component.onCompleted: if (initialScreen === "split") splitDialog.open()
+    Component.onCompleted: {
+        if (initialScreen === "split") splitDialog.open()
+        else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
+    }
+    Timer { running: screenshotMode && initialScreen === "palette"; interval: 300; onTriggered: palette.open() }
 }

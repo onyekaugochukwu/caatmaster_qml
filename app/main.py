@@ -24,10 +24,13 @@ def _add_engine_to_path():
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--theme", default="fluent_light")
-    parser.add_argument("--screen", default="workspace", choices=["workspace", "split", "sql", "gallery"])
+    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette"])
     parser.add_argument("--shot", help="Render to this PNG and exit")
     parser.add_argument("--size", default="1440x900")
     parser.add_argument("--software", action="store_true", help="Force the software renderer")
+    parser.add_argument("--sample", action="store_true", help="Open the sample project")
+    parser.add_argument("--open", help="Open this .caat project")
+    parser.add_argument("--op", default="", help="Operation id for --screen operation")
     parser.add_argument("--demo-split", action="store_true", help="Apply a split step first (for screenshots)")
     args = parser.parse_args(argv)
 
@@ -59,6 +62,10 @@ def main(argv=None) -> int:
     theme = ThemeBridge(args.theme)
     backend = Backend(theme.colors)
     theme.changed.connect(backend.refreshHighlighters)
+    if args.open:
+        backend.openProject(args.open)
+    elif args.sample or args.screen not in ("home", "palette"):
+        backend.openSampleProject()
     if args.demo_split:
         backend.applySplit("Description", "Custom", " – ", 1, "desc_item", "desc_site")
 
@@ -72,10 +79,12 @@ def main(argv=None) -> int:
     ctx.setContextProperty("stepsModel", backend.steps)
     ctx.setContextProperty("datasetsModel", backend.datasets)
     ctx.setContextProperty("previewModel", backend.preview)
+    ctx.setContextProperty("opPreviewModel", backend.opPreview)
     ctx.setContextProperty("sqlModel", backend.sqlResult)
     ctx.setContextProperty("sqlProfileModel", backend.sqlProfiles)
     w, h = (int(x) for x in args.size.split("x"))
     ctx.setContextProperty("initialScreen", args.screen)
+    ctx.setContextProperty("initialOp", args.op)
     ctx.setContextProperty("initialSize", {"w": w, "h": h})
     ctx.setContextProperty("screenshotMode", bool(args.shot))
 

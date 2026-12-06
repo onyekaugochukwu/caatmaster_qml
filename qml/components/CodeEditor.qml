@@ -8,6 +8,7 @@ Rectangle {
     property alias text: edit.text
     property alias textEdit: edit
     property string placeholder: ""
+    function insertText(t) { edit.insert(edit.cursorPosition, t); edit.forceActiveFocus() }
     color: theme.t.surface
     radius: theme.t.radiusMd
     border.color: edit.activeFocus ? theme.t.accent : theme.t.border
@@ -62,6 +63,7 @@ Rectangle {
             selectionColor: theme.t.accentSoft
             selectedTextColor: theme.t.text
             font.family: theme.t.fontMono
+            font.features: { "liga": 0, "calt": 0 }
             font.pixelSize: 13
             selectByMouse: true
             persistentSelection: true

@@ -4,6 +4,7 @@ Item {
     id: root
     default property alias content: inner.data
     property alias color: bg.color
+    property alias border: bg.border
     property real radius: theme.t.radiusLg
     property int elevation: 1
     property int padding: 16

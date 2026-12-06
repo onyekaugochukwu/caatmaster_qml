@@ -1,7 +1,7 @@
-# CaatMaster · QML prototype
+# CaatMaster (QML)
 
-A prototype of CaatMaster's desktop UI built with **Qt Quick (QML) + PySide6**, to judge whether
-QML delivers a modern, SaaS-quality look before committing to a rewrite of the PySide Widgets UI.
+CaatMaster's desktop app rebuilt with **Qt Quick (QML) + PySide6** on the existing engine.
+Build in progress: see *Status* below.
 
 It is wired to the real engine: the grid shows a Polars dataset through a Python model, the Split
 column dialog previews and applies the engine's `split_columns_by_delimiter` operation as a
@@ -13,7 +13,7 @@ pipeline step, and the SQL screen runs DuckDB through `services.sql_query_servic
 git clone --recurse-submodules https://github.com/onyekaugochukwu/caatmaster_qml
 cd caatmaster_qml
 pip install -r requirements.txt
-python -m app.main                       # Fluent light
+python -m app.main                       # opens on Home
 python -m app.main --theme studio_dark   # or fluent_dark, ledger
 ```
 
@@ -21,7 +21,20 @@ Switch themes live from the drop-down in the title bar. The rail opens **Data** 
 **SQL** and **Components** (the design-system gallery); **Split column** opens the dialog.
 
 Screenshots without a display: `python -m app.main --screen split --theme ledger --shot out.png`
-(`--screen` is `workspace`, `split`, `sql` or `gallery`; `--demo-split` applies a split first).
+(`--screen` is `home`, `workspace`, `split`, `sql`, `gallery`, `operation --op <id>` or `palette`; `--sample` opens the sample project, `--open x.caat` a saved one).
+
+## Status
+
+| Stage | Scope | State |
+|---|---|---|
+| 1 | Projects (.caat open/save, recent, unsaved-changes guard), import CSV/Excel/JSON/Parquet/text, dataset tree, Home | done |
+| 2 | Every registry operation through one schema-driven dialog with live preview; step enable/move/delete; command palette (Ctrl K); column menu; SQL over all datasets with editable parameters; export | done |
+| 3 | AI assistant panel and AI operations | next |
+| 4 | Audit & analysis wizards (Benford, sampling, IFRS/IAS, SOX, COSO) | |
+| 5 | Visualizations, dashboard, reports, ML models, settings, login | |
+| 6 | Windows packaging and CI | |
+
+Tests: `python tests/smoke_ops.py` (previews every operation) and `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen).
 
 ## What's here
 

@@ -1,23 +1,31 @@
-"""Backend object exposed to QML as ``backend``: the bridge between the
-QML screens and the real CaatMaster engine (core/, services/)."""
+"""Backend object exposed to QML as ``backend``: the bridge between the QML
+screens and the CaatMaster engine (core/, services/).
+
+It owns the open Project, the active Dataset and that dataset's
+TransformationPipeline, and exposes them to QML as list models and
+properties. Every data operation goes through the engine; nothing here
+re-implements engine logic.
+"""
 from __future__ import annotations
 
 import random
 import re
 import time
-from datetime import date, timedelta
-from typing import Any, Dict, List
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional
 
 import polars as pl
-from PySide6.QtCore import QObject, Property, Signal, Slot
+from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtQuick import QQuickTextDocument
 
-from .models import DictListModel, PolarsTableModel, column_profiles
+from .ops import OpsMixin
+from .models import DictListModel, PolarsTableModel, column_profiles, numeric_kind
 from .sql_highlighter import SqlHighlighter
 
 
 def sample_journal(n: int = 2000, seed: int = 7) -> pl.DataFrame:
-    """A realistic GL journal for the prototype (fictional company)."""
+    """A realistic GL journal for the sample project (fictional company)."""
     rng = random.Random(seed)
     accounts = ["4000 Revenue", "5000 COGS", "6000 Salaries", "6100 Travel", "6200 Repairs",
                 "6300 Marketing", "6400 Consulting", "6500 Rent", "7100 Bank charges"]
@@ -51,10 +59,38 @@ def sample_journal(n: int = 2000, seed: int = 7) -> pl.DataFrame:
                                       "Posted_By", "Approved_By"], orient="row")
 
 
-class Backend(QObject):
+def sample_vendors(seed: int = 11) -> pl.DataFrame:
+    rng = random.Random(seed)
+    names = ["Apex Logistics", "Bluewater Foods", "Crestline Media", "Delta Paper", "Eko Facilities",
+             "Fidelity Couriers", "Greenfield Agro", "Harbor IT", "Ivory Prints", "Jade Consulting"]
+    rows = [(f"V{1000 + i}", n, rng.choice(["Lagos", "Abuja", "Port Harcourt", "Ibadan"]),
+             f"0{rng.randint(100000000, 999999999)}", rng.choice(["Active", "Active", "Active", "Blocked"]))
+            for i, n in enumerate(names * 4)]
+    return pl.DataFrame(rows, schema=["Vendor_ID", "Vendor_Name", "City", "Bank_Account", "Status"], orient="row")
+
+
+def sql_name(name: str) -> str:
+    """Dataset name → SQL table name (as the desktop app registers them)."""
+    s = re.sub(r"\W+", "_", name.strip()).strip("_").lower()
+    return s if s and not s[0].isdigit() else f"t_{s}"
+
+
+def _fmt_value(v) -> str:
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    if isinstance(v, (int, float)):
+        return f"{v:,}"
+    return str(v)
+
+
+class Backend(OpsMixin):
+    projectChanged = Signal()
     datasetChanged = Signal()
     previewChanged = Signal()
     sqlChanged = Signal()
+    recentChanged = Signal()
+    inspectChanged = Signal()
+    busyChanged = Signal()
     toast = Signal(str, str)  # message, kind
 
     def __init__(self, theme_colors_getter, parent=None):
@@ -69,50 +105,416 @@ class Backend(QObject):
 
         self.grid = PolarsTableModel(parent=self)
         self.profiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
-        self.steps = DictListModel(["n", "title", "detail", "latest"], self)
-        self.datasets = DictListModel(["name", "rows", "derived", "active"], self)
+        self.steps = DictListModel(["n", "title", "detail", "latest", "on", "op", "isSource"], self)
+        self.datasets = DictListModel(["id", "name", "rows", "derived", "active", "depth"], self)
         self.preview = DictListModel(["before", "parts", "after1", "after2", "split"], self)
         self.sqlResult = PolarsTableModel(parent=self)
         self.sqlProfiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
 
-        self._pipeline = self._Pipeline(sample_journal())
-        self._pipeline.set_parameters({"sod_threshold": 1_000_000, "materiality": 25_000_000})
+        self.project = None
+        self.project_path: Optional[str] = None
+        self.dataset = None
+        self._dirty = False
+        self._frame = pl.DataFrame()
         self._preview_stats = {"split": 0, "unsplit": 0}
         self._sql_info = ""
         self._sql_error = ""
-        self._selection = ""
         self._highlight: List[str] = []
+        self._inspect_col = ""
+        self._busy = ""
+        self._init_ops()
+
+    # ================================================================ project
+    @property
+    def pipeline(self):
+        return self.dataset.transformation_pipeline if self.dataset else None
+
+    def _set_project(self, project, path: Optional[str]):
+        self.project = project
+        self.project_path = path
+        self._dirty = False
+        for ds in project.list_datasets():
+            if ds.transformation_pipeline is None and ds.original_dataframe is not None:
+                ds.set_pipeline(self._Pipeline(ds.original_dataframe))
+            if ds.transformation_pipeline is not None:
+                ds.transformation_pipeline.set_parameters(project.parameters)
+        active = project.metadata.get("last_active_dataset_id")
+        first = project.get_dataset(active) if active else None
+        if first is None and project.datasets:
+            first = project.list_datasets()[0]
+        self.dataset = first
+        self.projectChanged.emit()
         self._refresh()
 
-    # ------------------------------------------------------------ state
-    def _refresh(self, highlight: List[str] = None):
-        self._highlight = list(highlight or [])
-        df = self._pipeline.apply()
-        self.grid.set_frame(df, highlight)
-        self.profiles.set_items(column_profiles(df, highlight))
-        names = {"split_columns_by_delimiter": "Split column", "change_dtype": "Changed type",
-                 "filter_rows": "Filtered rows", "audit_flag_rows": "Flag rows", "rename_columns": "Renamed columns"}
-        steps = [{"n": 1, "title": "Source", "detail": f"GL_Journal.csv · {self._pipeline.original_df.height:,} rows", "latest": False}]
-        for s in self._pipeline.steps:
-            label = self._registry.get(s.operation_id, {}).get("display_name", s.operation_id)
-            detail = self._describe_step(s.operation_id, s.params)
-            steps.append({"n": len(steps) + 1, "title": names.get(s.operation_id, label), "detail": detail, "latest": False})
-        steps[-1]["latest"] = True
-        self.steps.set_items(steps)
-        self.datasets.set_items([
-            {"name": "GL_Journal_FY2026", "rows": f"{df.height:,}", "derived": False, "active": True},
-            {"name": "Benford_Amount", "rows": "9", "derived": True, "active": False},
-            {"name": "SoD_Conflicts", "rows": "23", "derived": True, "active": False},
-            {"name": "Vendor_Master", "rows": "412", "derived": False, "active": False},
-            {"name": "User_Access_List", "rows": "58", "derived": False, "active": False},
-        ])
-        amt = df["Amount"] if "Amount" in df.columns else None
-        if amt is not None:
-            self._selection = f"Amount · Sum {amt.sum():,.2f} · Avg {amt.mean():,.2f} · Min {amt.min():,.2f} · Max {amt.max():,.2f}"
-        self.datasetChanged.emit()
+    def _mark_dirty(self):
+        if not self._dirty:
+            self._dirty = True
+            self.projectChanged.emit()
+
+    @Property(bool, notify=projectChanged)
+    def hasProject(self):
+        return self.project is not None
+
+    @Property(str, notify=projectChanged)
+    def projectName(self):
+        return self.project.name if self.project else ""
+
+    @Property(str, notify=projectChanged)
+    def clientName(self):
+        return (self.project.client_name or "") if self.project else ""
+
+    @Property(str, notify=projectChanged)
+    def projectPath(self):
+        return self.project_path or ""
+
+    @Property(bool, notify=projectChanged)
+    def dirty(self):
+        return self._dirty
+
+    @Property("QVariantMap", notify=projectChanged)
+    def projectInfo(self):
+        p = self.project
+        if not p:
+            return {}
+        return {"name": p.name, "client": p.client_name or "", "phase": p.phase or "",
+                "type": p.engagement_type or "", "risk": p.risk_score or 0,
+                "description": p.description or "", "datasets": len(p.datasets),
+                "created": str(p.metadata.get("created_at", ""))[:10],
+                "modified": str(p.metadata.get("last_modified", ""))[:16].replace("T", " ")}
+
+    @Property("QVariantList", notify=recentChanged)
+    def recentProjects(self):
+        from core.recent_projects import list_recent
+        out = []
+        for e in list_recent():
+            when = e.get("last_opened", "")
+            try:
+                when = datetime.fromisoformat(when).strftime("%d %b %Y, %H:%M")
+            except ValueError:
+                pass
+            out.append({"name": e.get("name", Path(e["path"]).stem), "path": e["path"],
+                        "folder": str(Path(e["path"]).parent), "when": when, "pinned": bool(e.get("pinned"))})
+        return out
+
+    @Slot(str, str, str, str)
+    def newProject(self, name: str, client: str, engagement: str, phase: str):
+        from core.project_manager import Project
+        p = Project(name=name.strip() or "Untitled project", client_name=client.strip() or None,
+                    engagement_type=engagement or "financial audit", phase=(phase or "planning").lower())
+        self._set_project(p, None)
+        self._dirty = True
+        self.projectChanged.emit()
+        self.toast.emit(f"Created {p.name}. Import a dataset to start", "success")
+
+    @Slot()
+    def openSampleProject(self):
+        from core.project_manager import Dataset, Project
+        p = Project(name="FY2026 GL Audit", client_name="Acme Foods Plc", phase="fieldwork",
+                    engagement_type="financial audit", risk_score=6)
+        p.parameters = {"sod_threshold": 1_000_000, "materiality": 25_000_000, "period_end": "2026-12-31"}
+        for name, df in (("GL_Journal_FY2026", sample_journal()), ("Vendor_Master", sample_vendors())):
+            ds = Dataset(name=name, dataframe=df)
+            ds.set_pipeline(self._Pipeline(df))
+            p.add_dataset(ds)
+        self._set_project(p, None)
+
+    @Slot(str)
+    def openProject(self, path: str):
+        path = self._local(path)
+        try:
+            from core.caat_format import is_caat_file, load_caat
+            from core.project_manager import ProjectExporter
+            from core.recent_projects import add_recent
+            from core.session_state import set_active_project
+            self._set_busy("Opening project…")
+            if is_caat_file(path):
+                project = load_caat(path)
+                add_recent(path, project.name)
+                set_active_project(path)
+                self._set_project(project, path)
+            else:
+                self._set_project(ProjectExporter.import_project(path), None)
+            self.recentChanged.emit()
+            self.toast.emit(f"Opened {self.project.name}", "success")
+        except Exception as e:
+            self.toast.emit(f"Couldn't open project: {e}", "error")
+        finally:
+            self._set_busy("")
+
+    @Slot(result=bool)
+    def saveProject(self):
+        """Save to the current path; returns False when a path is needed."""
+        if not self.project:
+            return True
+        if not self.project_path:
+            return False
+        return self._save_to(self.project_path)
+
+    @Slot(str)
+    def saveProjectAs(self, path: str):
+        path = self._local(path)
+        if not path.lower().endswith(".caat"):
+            path += ".caat"
+        self._save_to(path)
+
+    def _save_to(self, path: str) -> bool:
+        from core.caat_format import save_caat
+        from core.recent_projects import add_recent
+        from core.session_state import set_active_project
+        try:
+            save_caat(self.project, path, active_dataset_id=self.dataset.id if self.dataset else None)
+            self.project_path = path
+            self._dirty = False
+            add_recent(path, self.project.name)
+            set_active_project(path)
+            self.projectChanged.emit()
+            self.recentChanged.emit()
+            self.toast.emit(f"Saved {Path(path).name}", "success")
+            return True
+        except Exception as e:
+            self.toast.emit(f"Couldn't save: {e}", "error")
+            return False
+
+    @Slot(str)
+    def togglePinRecent(self, path: str):
+        from core.recent_projects import toggle_pin
+        toggle_pin(path)
+        self.recentChanged.emit()
+
+    @Slot(str)
+    def removeRecent(self, path: str):
+        from core.recent_projects import remove_recent
+        remove_recent(path)
+        self.recentChanged.emit()
+
+    @Slot()
+    def closeProject(self):
+        self.project = None
+        self.project_path = None
+        self.dataset = None
+        self._dirty = False
+        self.projectChanged.emit()
+        self._refresh()
+
+    @Slot(str, "QVariant")
+    def setParameter(self, key: str, value):
+        if not self.project or not key.strip():
+            return
+        self.project.parameters[key.strip()] = value
+        for ds in self.project.list_datasets():
+            if ds.transformation_pipeline:
+                ds.transformation_pipeline.set_parameters(self.project.parameters)
+        self._mark_dirty()
+        self._refresh(self._highlight)
+
+    @Slot(str)
+    def removeParameter(self, key: str):
+        if self.project and key in self.project.parameters:
+            del self.project.parameters[key]
+            self._mark_dirty()
+            self._refresh(self._highlight)
+
+    # ================================================================ import
+    @staticmethod
+    def _local(path: str) -> str:
+        return QUrl(path).toLocalFile() if path.startswith("file:") else path
+
+    @Slot(str, result="QVariantList")
+    def excelSheets(self, path: str):
+        path = self._local(path)
+        if not path.lower().endswith((".xlsx", ".xls", ".xlsm")):
+            return []
+        try:
+            from core.data_processor import LegacyDataProcessor
+            return LegacyDataProcessor().get_excel_sheets(path)
+        except Exception as e:
+            self.toast.emit(f"Couldn't read the workbook's sheets: {e}", "error")
+            return []
+
+    @Slot(str, str, str)
+    def importFile(self, path: str, sheet: str, name: str):
+        from core.data_processor import LegacyDataProcessor
+        from core.project_manager import Dataset
+        path = self._local(path)
+        if not self.project:
+            self.newProject("Untitled project", "", "", "")
+        try:
+            self._set_busy(f"Reading {Path(path).name}…")
+            df = LegacyDataProcessor().read_file(path, sheet or None)
+            base = name.strip() or (Path(path).stem + (f"_{sheet}" if sheet else ""))
+            ds = Dataset(name=self._unique_name(base), dataframe=df,
+                         source_file_path=path, source_sheet_name=sheet or None)
+            ds.set_pipeline(self._Pipeline(df))
+            ds.transformation_pipeline.set_parameters(self.project.parameters)
+            self.project.add_dataset(ds)
+            self.dataset = ds
+            self._mark_dirty()
+            self._refresh()
+            self.toast.emit(f"Imported {ds.name} · {df.height:,} rows × {df.width} columns", "success")
+        except Exception as e:
+            self.toast.emit(f"Import failed: {e}", "error")
+        finally:
+            self._set_busy("")
+
+    def _unique_name(self, base: str) -> str:
+        names = {d.name for d in self.project.list_datasets()} if self.project else set()
+        name, i = base, 2
+        while name in names:
+            name, i = f"{base}_{i}", i + 1
+        return name
+
+    def add_derived_dataset(self, name: str, df: pl.DataFrame, sources: List[str], op: str):
+        """Used by operations that produce a new dataset (summaries, joins, tests)."""
+        from core.project_manager import Dataset
+        ds = Dataset(name=self._unique_name(name), dataframe=df, source_dataset_ids=sources, source_operation=op)
+        ds.set_pipeline(self._Pipeline(df))
+        ds.transformation_pipeline.set_parameters(self.project.parameters)
+        self.project.add_dataset(ds)
+        self.dataset = ds
+        self._mark_dirty()
+        self._refresh()
+        return ds
+
+    # ================================================================ datasets
+    @Slot(str)
+    def selectDataset(self, ds_id: str):
+        if self.project and ds_id in self.project.datasets and (not self.dataset or self.dataset.id != ds_id):
+            self.dataset = self.project.datasets[ds_id]
+            self.project.metadata["last_active_dataset_id"] = ds_id
+            self._inspect_col = ""
+            self._refresh()
+
+    @Slot(str, str)
+    def renameDataset(self, ds_id: str, name: str):
+        if self.project and ds_id in self.project.datasets and name.strip():
+            self.project.datasets[ds_id].name = self._unique_name(name.strip())
+            self._mark_dirty()
+            self._refresh(self._highlight)
+
+    @Slot(str)
+    def duplicateDataset(self, ds_id: str):
+        if self.project and ds_id in self.project.datasets:
+            src = self.project.datasets[ds_id]
+            self.add_derived_dataset(src.name + "_copy", src.get_current_dataframe(), [ds_id], "duplicate")
+
+    @Slot(str)
+    def deleteDataset(self, ds_id: str):
+        if self.project and ds_id in self.project.datasets:
+            name = self.project.datasets[ds_id].name
+            self.project.remove_dataset(ds_id)
+            if self.dataset and self.dataset.id == ds_id:
+                rest = self.project.list_datasets()
+                self.dataset = rest[0] if rest else None
+            self._mark_dirty()
+            self._refresh()
+            self.toast.emit(f"Removed {name}", "info")
+
+    @Slot()
+    def refreshFromSource(self):
+        if self.dataset and self.dataset.can_refresh():
+            try:
+                self.dataset.refresh_from_source()
+                self._refresh(self._highlight)
+                self.toast.emit(f"Re-read {Path(self.dataset.source_file_path).name} and replayed "
+                                f"{len(self.pipeline.steps)} steps", "success")
+            except Exception as e:
+                self.toast.emit(f"Refresh failed: {e}", "error")
+        else:
+            self.toast.emit("This dataset has no source file to refresh from", "info")
+
+    def _dataset_tree(self) -> List[Dict[str, Any]]:
+        if not self.project:
+            return []
+        all_ds = self.project.list_datasets()
+        ids = {d.id for d in all_ds}
+        children: Dict[Optional[str], list] = {}
+        for d in all_ds:
+            parent = next((s for s in d.source_dataset_ids if s in ids), None)
+            children.setdefault(parent, []).append(d)
+        out: List[Dict[str, Any]] = []
+
+        def walk(parent, depth):
+            for d in children.get(parent, []):
+                df = d.original_dataframe if d.transformation_pipeline is None else None
+                rows = (df.height if df is not None else self._safe_rows(d))
+                out.append({"id": d.id, "name": d.name, "rows": f"{rows:,}", "derived": depth > 0,
+                            "active": bool(self.dataset and d.id == self.dataset.id), "depth": depth})
+                walk(d.id, depth + 1)
+        walk(None, 0)
+        return out
 
     @staticmethod
-    def _describe_step(op: str, p: dict) -> str:
+    def _safe_rows(d) -> int:
+        try:
+            return d.get_current_dataframe().height
+        except Exception:
+            return d.original_dataframe.height if d.original_dataframe is not None else 0
+
+    # ================================================================ refresh
+    def _set_busy(self, text: str):
+        self._busy = text
+        self.busyChanged.emit()
+
+    @Property(str, notify=busyChanged)
+    def busy(self):
+        return self._busy
+
+    def _refresh(self, highlight: List[str] = None):
+        self._highlight = list(highlight or [])
+        error = ""
+        if self.pipeline is not None:
+            try:
+                df = self.pipeline.apply()
+            except Exception as e:  # a step failed: show the data up to the last good step
+                error = str(e)
+                df = self._last_good_frame()
+        else:
+            df = pl.DataFrame()
+        self._frame = df
+        self.grid.set_frame(df, highlight)
+        self.profiles.set_items(column_profiles(df, highlight) if df.width else [])
+        self.steps.set_items(self._step_items())
+        self.datasets.set_items(self._dataset_tree())
+        if self._inspect_col not in df.columns:
+            self._inspect_col = next((c for c, t in df.schema.items() if t.is_numeric()),
+                                     df.columns[0] if df.width else "")
+        self.datasetChanged.emit()
+        self.inspectChanged.emit()
+        if error:
+            self.toast.emit(f"A step failed: {error}", "error")
+
+    def _last_good_frame(self) -> pl.DataFrame:
+        p = self.pipeline
+        for i in range(len(p.steps) - 1, -1, -1):
+            try:
+                return p.apply(i)
+            except Exception:
+                continue
+        return p.original_df
+
+    def _step_items(self) -> List[Dict[str, Any]]:
+        if not self.dataset:
+            return []
+        d = self.dataset
+        if d.source_file_path:
+            src = Path(d.source_file_path).name + (f" › {d.source_sheet_name}" if d.source_sheet_name else "")
+        elif d.source_operation:
+            parents = [self.project.datasets[s].name for s in d.source_dataset_ids if s in self.project.datasets]
+            src = f"{d.source_operation.replace('_', ' ')} of {', '.join(parents) or 'another dataset'}"
+        else:
+            src = "Created in CaatMaster"
+        base = self.pipeline.original_df.height if self.pipeline else 0
+        items = [{"n": 0, "title": "Source", "detail": f"{src} · {base:,} rows", "latest": False,
+                  "on": True, "op": "", "isSource": True}]
+        for i, s in enumerate(self.pipeline.steps if self.pipeline else []):
+            label = self._registry.get(s.operation_id, {}).get("display_name", s.operation_id)
+            items.append({"n": i + 1, "title": label, "detail": self.describe_step(s.operation_id, s.params),
+                          "latest": False, "on": bool(getattr(s, "enabled", True)), "op": s.operation_id,
+                          "isSource": False})
+        items[-1]["latest"] = True
+        return items
+
+    def describe_step(self, op: str, p: dict) -> str:
         """Plain-language summary of a step for the Applied Steps list."""
         if op == "split_columns_by_delimiter":
             d = p.get("custom_delimiter") if p.get("delimiter") == "custom" else p.get("delimiter")
@@ -120,74 +522,239 @@ class Backend(QObject):
             return f"{p.get('column')} at “{d}” · {where} delimiter"
         if op == "rename_columns":
             return ", ".join(f"{r['old_name']} → {r['new_name']}" for r in p.get("renames", []))
-        return ", ".join(f"{k}: {v}" for k, v in p.items() if v not in (None, "", -1, [], {}))
+        if op == "sql_query":
+            q = " ".join(str(p.get("query", "")).split())
+            return q[:80] + ("…" if len(q) > 80 else "")
+        schema = self._registry.get(op, {}).get("parameter_schema", {})
+        parts = []
+        for k, v in p.items():
+            if v in (None, "", -1, [], {}):
+                continue
+            label = schema.get(k, {}).get("label", k.replace("_", " "))
+            if isinstance(v, list):
+                v = ", ".join(str(x) if not isinstance(x, dict) else "…" for x in v[:4]) + ("…" if len(v) > 4 else "")
+            elif isinstance(v, dict):
+                v = ", ".join(f"{a}={b}" for a, b in list(v.items())[:3])
+            parts.append(f"{label}: {v}" if k not in ("column",) else str(v))
+        return " · ".join(parts)
 
+    # ================================================================ properties
     @Property("QVariantList", notify=datasetChanged)
     def highlightedColumns(self):
-        cols = list(self.grid.frame.columns)
+        cols = list(self._frame.columns)
         return [cols.index(c) for c in self._highlight if c in cols]
 
     @Property("QVariantList", notify=datasetChanged)
     def columnProfiles(self):
-        return column_profiles(self.grid.frame, self._highlight)
+        return column_profiles(self._frame, self._highlight) if self._frame.width else []
 
     @Property("QVariantList", notify=sqlChanged)
     def sqlColumnProfiles(self):
         return column_profiles(self.sqlResult.frame) if self.sqlResult.frame.width else []
 
+    @Property(bool, notify=datasetChanged)
+    def hasDataset(self):
+        return self.dataset is not None
+
+    @Property(str, notify=datasetChanged)
+    def datasetId(self):
+        return self.dataset.id if self.dataset else ""
+
     @Property(str, notify=datasetChanged)
     def datasetName(self):
-        return "GL_Journal_FY2026"
+        return self.dataset.name if self.dataset else ""
+
+    @Property(str, notify=datasetChanged)
+    def datasetSqlName(self):
+        return sql_name(self.dataset.name) if self.dataset else ""
+
+    @Property(bool, notify=datasetChanged)
+    def canRefresh(self):
+        return bool(self.dataset and self.dataset.can_refresh())
 
     @Property(int, notify=datasetChanged)
     def rowCount(self):
-        return self.grid.frame.height
+        return self._frame.height
 
     @Property(int, notify=datasetChanged)
     def columnCount(self):
-        return self.grid.frame.width
+        return self._frame.width
 
     @Property(int, notify=datasetChanged)
     def stepCount(self):
-        return len(self._pipeline.steps)
+        return len(self.pipeline.steps) if self.pipeline else 0
+
+    @Property(int, notify=datasetChanged)
+    def datasetCount(self):
+        return len(self.project.datasets) if self.project else 0
 
     @Property(str, notify=datasetChanged)
     def flagSummary(self):
-        df = self.grid.frame
-        sod = int((df["Posted_By"] == df["Approved_By"]).sum()) if {"Posted_By", "Approved_By"} <= set(df.columns) else 0
-        near = int(df["Amount"].is_between(4_500_000, 4_999_999.99).sum()) if "Amount" in df.columns else 0
-        return f"SoD {sod} · Near limit {near}"
+        """Counts of rows marked by audit flag columns (bool columns named *flag*)."""
+        df = self._frame
+        parts = []
+        for c, t in df.schema.items():
+            if t == pl.Boolean and ("flag" in c.lower() or c.lower().startswith("is_")):
+                n = int(df[c].sum() or 0)
+                if n:
+                    parts.append(f"{c.replace('_', ' ')} {n:,}")
+        return " · ".join(parts[:3])
 
-    @Property(str, notify=datasetChanged)
-    def selectionSummary(self):
-        return self._selection
+    @Property("QVariantList", notify=datasetChanged)
+    def datasetNames(self):
+        return [{"id": d["id"], "name": d["name"], "rows": d["rows"]} for d in self._dataset_tree()]
+
+    @Property("QVariantList", notify=datasetChanged)
+    def otherDatasetNames(self):
+        if not self.project:
+            return []
+        return [d.name for d in self.project.list_datasets() if not self.dataset or d.id != self.dataset.id]
 
     @Property("QVariantList", notify=datasetChanged)
     def columnNames(self):
-        return list(self.grid.frame.columns)
+        return list(self._frame.columns)
 
     @Property("QVariantList", notify=datasetChanged)
-    def amountHistogram(self):
-        df = self.grid.frame
-        if "Amount" not in df.columns:
+    def columnTypes(self):
+        return [{"name": c, "kind": numeric_kind(t)} for c, t in self._frame.schema.items()]
+
+    # ---------------------------------------------------------------- inspector
+    @Property(str, notify=inspectChanged)
+    def inspectColumn(self):
+        return self._inspect_col
+
+    @Slot(str)
+    def setInspectColumn(self, name: str):
+        if name in self._frame.columns:
+            self._inspect_col = name
+            self.inspectChanged.emit()
+
+    @Property(str, notify=inspectChanged)
+    def inspectKind(self):
+        c = self._inspect_col
+        return numeric_kind(self._frame.schema[c]) if c in self._frame.columns else ""
+
+    @Property("QVariantList", notify=inspectChanged)
+    def inspectHistogram(self):
+        """18 bins: log-scaled magnitudes for numbers, top values for text."""
+        c = self._inspect_col
+        if c not in self._frame.columns:
             return []
-        vals = df["Amount"].abs().drop_nulls()
-        vals = vals.filter(vals > 0).log10()
-        lo, hi = float(vals.min()), float(vals.max())
-        bins = [0] * 18
-        for v in vals.to_list():
-            bins[min(17, int((v - lo) / (hi - lo + 1e-9) * 18))] += 1
-        top = max(bins) or 1
-        return [b / top for b in bins]
+        s = self._frame[c].drop_nulls()
+        if s.dtype.is_numeric():
+            vals = s.cast(pl.Float64).abs()
+            vals = vals.filter(vals > 0)
+            if vals.len() == 0:
+                return []
+            vals = vals.log10()
+            lo, hi = float(vals.min()), float(vals.max())
+            bins = [0] * 18
+            for v in vals.to_list():
+                bins[min(17, int((v - lo) / (hi - lo + 1e-9) * 18))] += 1
+        else:
+            vc = s.cast(pl.Utf8).value_counts(sort=True).head(18)
+            bins = vc["count"].to_list()
+        top = max(bins) if bins else 1
+        return [b / (top or 1) for b in bins]
 
-    @Property("QVariantList", notify=datasetChanged)
-    def amountStats(self):
-        a = self.grid.frame["Amount"]
-        return [{"k": "Min", "v": f"{a.min():,.0f}"}, {"k": "Median", "v": f"{a.median():,.0f}"},
-                {"k": "Max", "v": f"{a.max() / 1e6:,.2f}m"}, {"k": "Mean", "v": f"{a.mean():,.0f}"},
-                {"k": "Negative", "v": f"{int((a < 0).sum()):,}"}, {"k": "Empty", "v": f"{a.null_count():,}"}]
+    @Property("QVariantList", notify=inspectChanged)
+    def inspectStats(self):
+        c = self._inspect_col
+        if c not in self._frame.columns:
+            return []
+        s = self._frame[c]
+        nulls = s.null_count()
+        if s.dtype.is_numeric():
+            a = s.cast(pl.Float64)
 
-    # ------------------------------------------------------------ split column
+            def short(v):
+                if v is None:
+                    return "—"
+                return f"{v / 1e6:,.2f}m" if abs(v) >= 1e7 else f"{v:,.0f}" if abs(v) >= 100 else f"{v:,.2f}"
+            return [{"k": "Min", "v": short(a.min())}, {"k": "Median", "v": short(a.median())},
+                    {"k": "Max", "v": short(a.max())}, {"k": "Mean", "v": short(a.mean())},
+                    {"k": "Negative", "v": f"{int((a < 0).sum()):,}"}, {"k": "Empty", "v": f"{nulls:,}"}]
+        if s.dtype in (pl.Date, pl.Datetime):
+            return [{"k": "Earliest", "v": str(s.min())[:10]}, {"k": "Latest", "v": str(s.max())[:10]},
+                    {"k": "Distinct", "v": f"{s.n_unique():,}"}, {"k": "Empty", "v": f"{nulls:,}"}]
+        top = s.drop_nulls().cast(pl.Utf8).mode()
+        return [{"k": "Distinct", "v": f"{s.n_unique():,}"}, {"k": "Empty", "v": f"{nulls:,}"},
+                {"k": "Most common", "v": (top[0] if top.len() else "—")[:18]},
+                {"k": "Longest", "v": f"{int(s.cast(pl.Utf8).str.len_chars().max() or 0)} chars"}]
+
+    @Property("QVariantList", notify=inspectChanged)
+    def inspectTopValues(self):
+        c = self._inspect_col
+        if c not in self._frame.columns or self._frame.height == 0:
+            return []
+        vc = self._frame[c].cast(pl.Utf8).fill_null("(empty)").value_counts(sort=True).head(8)
+        total = self._frame.height
+        return [{"value": str(v), "count": f"{n:,}", "share": n / total}
+                for v, n in zip(vc[c].to_list(), vc["count"].to_list())]
+
+    # ================================================================ steps
+    @Slot()
+    def undoStep(self):
+        if self.pipeline and self.pipeline.steps:
+            title = self._registry.get(self.pipeline.steps[-1].operation_id, {}).get("display_name", "step")
+            self.pipeline.remove_last_step()
+            self._mark_dirty()
+            self._refresh()
+            self.toast.emit(f"Undid {title}", "info")
+
+    @Slot(int)
+    def deleteStep(self, n: int):
+        """Remove step n (1-based) and replay the steps after it."""
+        p = self.pipeline
+        if not p or not (1 <= n <= len(p.steps)):
+            return
+        del p.steps[n - 1]
+        for i, s in enumerate(p.steps):
+            s.step_number = i + 1
+        p._cache = {0: p.original_df}
+        self._mark_dirty()
+        self._refresh()
+        self.toast.emit(f"Removed step {n}", "info")
+
+    @Slot(int, bool)
+    def setStepEnabled(self, n: int, enabled: bool):
+        if self.pipeline and 1 <= n <= len(self.pipeline.steps):
+            self.pipeline.set_step_enabled(n, enabled)
+            self._mark_dirty()
+            self._refresh()
+
+    @Slot(int, int)
+    def moveStep(self, n: int, delta: int):
+        p = self.pipeline
+        if not p:
+            return
+        i, j = n - 1, n - 1 + delta
+        if 0 <= i < len(p.steps) and 0 <= j < len(p.steps):
+            p.steps[i], p.steps[j] = p.steps[j], p.steps[i]
+            for k, s in enumerate(p.steps):
+                s.step_number = k + 1
+            p._cache = {0: p.original_df}
+            self._mark_dirty()
+            self._refresh()
+
+    def add_step(self, op: str, params: dict, toast: bool = True) -> List[str]:
+        before = set(self._frame.columns)
+        self.pipeline.add_step(op, params)
+        try:
+            after = self.pipeline.apply()
+        except Exception:
+            self.pipeline.remove_last_step()
+            raise
+        created = [c for c in after.columns if c not in before]
+        self._mark_dirty()
+        self._refresh(highlight=created)
+        if toast:
+            label = self._registry.get(op, {}).get("display_name", op)
+            extra = f" · {len(created)} new column{'s' if len(created) != 1 else ''}" if created else ""
+            self.toast.emit(f"{label} added as step {len(self.pipeline.steps)}{extra}", "success")
+        return created
+
+    # ================================================================ split column
     _DELIMS = {"Space": " ", "Comma": ",", "Tab": "\t", "Pipe": "|", "Semicolon": ";", "Dash": "-"}
 
     def _delimiter(self, choice: str, custom: str) -> str:
@@ -195,9 +762,7 @@ class Backend(QObject):
 
     @Slot(str, str, str, int)
     def previewSplit(self, column: str, choice: str, custom: str, max_splits: int):
-        """Live preview of the engine's split: first rows before/after, plus counts
-        over the whole dataset."""
-        df = self.grid.frame
+        df = self._frame
         if column not in df.columns:
             return
         delim = self._delimiter(choice, custom)
@@ -225,53 +790,64 @@ class Backend(QObject):
 
     @Slot(str, str, str, int, str, str)
     def applySplit(self, column: str, choice: str, custom: str, max_splits: int, name1: str, name2: str):
-        """Runs the real engine operation as a pipeline step, then renames its
-        output columns to the names chosen in the dialog."""
+        if not self.pipeline:
+            return
         try:
             delim = self._delimiter(choice, custom)
-            params = {"column": column, "delimiter": "custom", "custom_delimiter": delim, "max_splits": max_splits}
-            before = set(self._pipeline.apply().columns)
-            created = self._pipeline.add_step("split_columns_by_delimiter", params)
-            created = [c for c in self._pipeline.apply().columns if c not in before]
-            rename = {}
-            for old, new in zip(created, [name1, name2]):
-                if new and new != old:
-                    rename[old] = new
+            created = self.add_step("split_columns_by_delimiter", {
+                "column": column, "delimiter": "custom", "custom_delimiter": delim, "max_splits": max_splits},
+                toast=False)
+            rename = {o: n for o, n in zip(created, [name1, name2]) if n and n != o}
             if rename:
-                self._pipeline.add_step("rename_columns", {
-                    "renames": [{"old_name": o, "new_name": n} for o, n in rename.items()]})
+                self.add_step("rename_columns", {
+                    "renames": [{"old_name": o, "new_name": n} for o, n in rename.items()]}, toast=False)
             new_cols = [rename.get(c, c) for c in created]
             self._refresh(highlight=new_cols)
-            self.toast.emit(f"Split {column} into {len(new_cols)} columns · step {len(self._pipeline.steps)}", "success")
-        except Exception as e:  # surfaced to the user, not swallowed
+            self.toast.emit(f"Split {column} into {len(new_cols)} columns · step {len(self.pipeline.steps)}", "success")
+        except Exception as e:
             self.toast.emit(f"Split failed: {e}", "error")
 
-    @Slot()
-    def undoStep(self):
-        if self._pipeline.steps:
-            self._pipeline.steps.pop()
-            self._pipeline._cache = {0: self._pipeline.original_df}
-            self._refresh()
-            self.toast.emit("Last step undone", "info")
+    # ================================================================ export
+    @Slot(str, str)
+    def exportData(self, which: str, path: str):
+        """which: 'dataset' (current state of the active dataset) or 'sql' (last query result)."""
+        from services.export_service import ExportService
+        path = self._local(path)
+        df = self.sqlResult.frame if which == "sql" else self._frame
+        if not df.width:
+            self.toast.emit("Nothing to export", "info")
+            return
+        try:
+            out = ExportService().export_dataframe(df, path)
+            self.toast.emit(f"Exported {df.height:,} rows to {Path(out).name}", "success")
+        except Exception as e:
+            self.toast.emit(f"Export failed: {e}", "error")
 
-    # ------------------------------------------------------------ SQL
+    # ================================================================ SQL
+    def _substitute(self, query: str) -> str:
+        params = self.project.parameters if self.project else {}
+
+        def literal(m):
+            if m.group(1) not in params:
+                raise ValueError(f"Unknown parameter {{{{{m.group(1)}}}}}")
+            v = params[m.group(1)]
+            return repr(v) if isinstance(v, (int, float)) else "'" + str(v).replace("'", "''") + "'"
+        return re.sub(r"\{\{\s*(\w+)\s*\}\}", literal, query)
+
     @Slot(str)
     def runSql(self, query: str):
         from services.sql_query_service import SQLQueryService
         svc = SQLQueryService()
-        svc.register_dataframe("gl_journal_fy2026", self.grid.frame)
-        params = self._pipeline.parameters
-
-        def literal(m):
-            v = params.get(m.group(1))
-            if v is None:
-                raise ValueError(f"Unknown parameter {{{{{m.group(1)}}}}}")
-            return repr(v) if isinstance(v, (int, float)) else "'" + str(v).replace("'", "''") + "'"
-
+        if self.project:
+            for d in self.project.list_datasets():
+                try:
+                    frame = self._frame if (self.dataset and d.id == self.dataset.id) else d.get_current_dataframe()
+                    svc.register_dataframe(sql_name(d.name), frame)
+                except Exception:
+                    pass
         t0 = time.perf_counter()
         try:
-            sql = re.sub(r"\{\{\s*(\w+)\s*\}\}", literal, query)
-            result = svc.execute_query(sql)
+            result = svc.execute_query(self._substitute(query))
             ms = (time.perf_counter() - t0) * 1000
             self.sqlResult.set_frame(result)
             self.sqlProfiles.set_items(column_profiles(result))
@@ -281,6 +857,24 @@ class Backend(QObject):
             self._sql_error = str(e)
             self._sql_info = ""
         self.sqlChanged.emit()
+
+    @Slot(str, str)
+    def sqlResultToDataset(self, query: str, name: str):
+        if self.sqlResult.frame.width and self.project:
+            self.add_derived_dataset(name or "Query_result", self.sqlResult.frame,
+                                     [self.dataset.id] if self.dataset else [], "sql_query")
+            self.toast.emit(f"Created dataset {self.dataset.name}", "success")
+
+    @Slot(str)
+    def sqlAsStep(self, query: str):
+        """Apply the query to the active dataset as a 'SQL Query' step (table name: df)."""
+        if not self.pipeline:
+            return
+        try:
+            q = re.sub(rf"\b{re.escape(self.datasetSqlName)}\b", "df", query)
+            self.add_step("sql_query", {"query": q})
+        except Exception as e:
+            self.toast.emit(f"Couldn't add the query as a step: {e}", "error")
 
     @Property(str, notify=sqlChanged)
     def sqlInfo(self):
@@ -294,15 +888,38 @@ class Backend(QObject):
     def sqlRowCount(self):
         return self.sqlResult.frame.height
 
-    @Property("QVariantList", constant=True)
+    @Property("QVariantList", notify=datasetChanged)
     def parameters(self):
-        return [{"k": k, "v": f"{v:,}" if isinstance(v, (int, float)) else str(v)}
-                for k, v in self._pipeline.parameters.items()] + [{"k": "period_end", "v": "2026-12-31"}]
+        if not self.project:
+            return []
+        return [{"k": k, "v": _fmt_value(v), "raw": v} for k, v in self.project.parameters.items()]
 
     @Property("QVariantList", notify=datasetChanged)
-    def schemaColumns(self):
-        return [{"name": c, "type": str(t).split("(")[0].upper().replace("UTF8", "VARCHAR").replace("STRING", "VARCHAR")}
-                for c, t in self.grid.frame.schema.items()]
+    def schemaTables(self):
+        """Every dataset as a SQL table, active one first, with its columns."""
+        if not self.project:
+            return []
+        out = []
+        for d in self.project.list_datasets():
+            active = bool(self.dataset and d.id == self.dataset.id)
+            try:
+                schema = (self._frame if active else d.get_current_dataframe()).schema
+                rows = self._frame.height if active else d.get_current_dataframe().height
+            except Exception:
+                schema, rows = {}, 0
+            out.append({"name": sql_name(d.name), "rows": f"{rows:,}", "active": active,
+                        "columns": [{"name": c, "type": self._sql_type(t)} for c, t in schema.items()]})
+        out.sort(key=lambda t: not t["active"])
+        return out
+
+    @staticmethod
+    def _sql_type(t) -> str:
+        s = str(t)
+        if t == pl.Utf8 or s.startswith("String"):
+            return "VARCHAR"
+        if t == pl.Boolean:
+            return "BOOLEAN"
+        return s.split("(")[0].upper()
 
     @Slot(QObject)
     def attachSqlHighlighter(self, quick_document):

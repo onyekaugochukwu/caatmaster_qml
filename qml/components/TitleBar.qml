@@ -7,6 +7,8 @@ Rectangle {
     property var crumbs: []
     property var window
     signal searchRequested()
+    signal menuRequested(var anchorItem)
+    signal saveRequested()
     height: 46
     color: theme.t.chrome
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: theme.t.border }
@@ -14,11 +16,19 @@ Rectangle {
     TapHandler { onDoubleTapped: if (root.window) root.window.visibility = root.window.visibility === Window.Maximized ? Window.Windowed : Window.Maximized }
 
     Row {
-        x: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 12
-        Rectangle { width: 26; height: 26; radius: 8; color: theme.t.accent; anchors.verticalCenter: parent.verticalCenter
-            Icon { anchors.centerIn: parent; name: "check"; size: 15; color: theme.t.onAccent; stroke: 3 } }
-        Text { text: "CaatMaster"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 14; font.weight: Font.DemiBold
-               anchors.verticalCenter: parent.verticalCenter }
+        x: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 12
+        Rectangle {
+            id: brand
+            width: brandRow.implicitWidth + 14; height: 34; radius: theme.t.radiusMd; anchors.verticalCenter: parent.verticalCenter
+            color: bma.containsMouse ? theme.t.hover : "transparent"
+            Row { id: brandRow; x: 6; anchors.verticalCenter: parent.verticalCenter; spacing: 9
+                Rectangle { width: 26; height: 26; radius: 8; color: theme.t.accent; anchors.verticalCenter: parent.verticalCenter
+                    Icon { anchors.centerIn: parent; name: "check"; size: 15; color: theme.t.onAccent; stroke: 3 } }
+                Text { text: "CaatMaster"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 14; font.weight: Font.DemiBold
+                       anchors.verticalCenter: parent.verticalCenter }
+                Icon { name: "chevron-down"; size: 12; color: theme.t.text3; stroke: 2.2; anchors.verticalCenter: parent.verticalCenter } }
+            MouseArea { id: bma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.menuRequested(brand) }
+        }
         Rectangle { width: 1; height: 18; color: theme.t.border; anchors.verticalCenter: parent.verticalCenter }
         Repeater {
             model: root.crumbs
@@ -56,9 +66,15 @@ Rectangle {
             Component.onCompleted: currentIndex = indexOfValue(theme.name)
             onActivated: theme.setTheme(currentValue)
         }
-        Row { spacing: 6; anchors.verticalCenter: parent.verticalCenter
-            Rectangle { width: 6; height: 6; radius: 3; color: theme.t.success; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: "Saved"; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 12 } }
+        Rectangle {
+            visible: backend.hasProject
+            width: savedRow.implicitWidth + 16; height: 28; radius: 14; anchors.verticalCenter: parent.verticalCenter
+            color: svma.containsMouse && backend.dirty ? theme.t.hover : "transparent"
+            Row { id: savedRow; anchors.centerIn: parent; spacing: 6
+                Rectangle { width: 6; height: 6; radius: 3; color: backend.dirty ? theme.t.warning : theme.t.success; anchors.verticalCenter: parent.verticalCenter }
+                Text { text: backend.dirty ? "Unsaved" : "Saved"; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 12 } }
+            MouseArea { id: svma; anchors.fill: parent; hoverEnabled: true; enabled: backend.dirty; cursorShape: Qt.PointingHandCursor; onClicked: root.saveRequested() }
+        }
         Rectangle { width: 28; height: 28; radius: 14; color: theme.t.accentSoft; anchors.verticalCenter: parent.verticalCenter
             Text { anchors.centerIn: parent; text: "AO"; color: theme.t.accentText; font.family: theme.t.fontUi; font.pixelSize: 11; font.weight: Font.DemiBold } }
         Row {

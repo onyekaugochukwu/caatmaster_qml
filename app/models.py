@@ -184,3 +184,8 @@ class DictListModel(QAbstractListModel):
     @Property(int, notify=countChanged)
     def count(self):
         return len(self._items)
+
+
+def numeric_kind(dtype) -> str:
+    """'num', 'date', 'bool' or 'text' — how the UI should treat a column."""
+    return _kind(dtype)[1]

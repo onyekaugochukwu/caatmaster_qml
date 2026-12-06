@@ -10,6 +10,9 @@ Rectangle {
     property bool compact: true
     property int selectedRow: -1
     property bool showProfiles: true
+    property string activeColumn: ""
+    signal headerClicked(int column, string name)
+    signal headerMenu(int column, string name, var anchorItem)
     readonly property int rowH: compact ? 30 : 36
     color: theme.t.surface
     radius: theme.t.radiusLg
@@ -49,7 +52,13 @@ Rectangle {
             readonly property var p: root.profiles[column] || ({})
             implicitWidth: root.widthFor(column)
             implicitHeight: header.height
-            Rectangle { anchors.fill: parent; color: hc.p.isNew ? theme.t.accentSoft : "transparent" }
+            Rectangle { anchors.fill: parent; color: hc.p.isNew ? theme.t.accentSoft : hma.containsMouse ? theme.t.hover : "transparent" }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: theme.t.accent
+                        visible: root.activeColumn !== "" && root.activeColumn === hc.p.name }
+            MouseArea { id: hma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: function(m) { root.headerClicked(hc.column, hc.p.name || "")
+                            if (m.button === Qt.RightButton || m.x > width - 28) root.headerMenu(hc.column, hc.p.name || "", hc) } }
             Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: theme.t.rowLine }
             Row {
                 x: 10; y: 10; spacing: 7
