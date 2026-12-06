@@ -25,13 +25,14 @@ def main(argv=None) -> int:
     os.environ.setdefault("MPLBACKEND", "Agg")   # charts are rendered to PNG, often off the GUI thread
     parser = argparse.ArgumentParser()
     parser.add_argument("--theme", default="fluent_light")
-    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette", "ai", "aisettings"])
+    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette", "ai", "aisettings", "tests", "findings", "report"])
     parser.add_argument("--shot", help="Render to this PNG and exit")
     parser.add_argument("--size", default="1440x900")
     parser.add_argument("--software", action="store_true", help="Force the software renderer")
     parser.add_argument("--sample", action="store_true", help="Open the sample project")
     parser.add_argument("--open", help="Open this .caat project")
     parser.add_argument("--op", default="", help="Operation id for --screen operation")
+    parser.add_argument("--demo-tests", action="store_true", help="Run a few tests first (for screenshots)")
     parser.add_argument("--demo-ai", action="store_true", help="Scripted AI conversation (for screenshots)")
     parser.add_argument("--demo-split", action="store_true", help="Apply a split step first (for screenshots)")
     args = parser.parse_args(argv)
@@ -68,6 +69,11 @@ def main(argv=None) -> int:
         backend.openProject(args.open)
     elif args.sample or args.screen not in ("home", "palette", "aisettings"):
         backend.openSampleProject()
+    if args.demo_tests:
+        backend.applyOperation("audit_duplicate_detection", {"columns": ["Account", "Amount"]}, False, "")
+        backend.applyOperation("audit_round_numbers", {"column": "Amount", "threshold": 0.9}, False, "")
+        backend.applyOperation("audit_outlier_detection", {"column": "Amount", "method": "iqr"}, False, "")
+        backend.applyOperation("audit_benford_law", {"column": "Amount"}, False, "")
     if args.demo_split:
         backend.applySplit("Description", "Custom", " – ", 1, "desc_item", "desc_site")
 
@@ -99,6 +105,7 @@ def main(argv=None) -> int:
     ctx.setContextProperty("sqlModel", backend.sqlResult)
     ctx.setContextProperty("sqlProfileModel", backend.sqlProfiles)
     ctx.setContextProperty("chatModel", backend.chat)
+    ctx.setContextProperty("findingModel", backend.findingGrid)
     w, h = (int(x) for x in args.size.split("x"))
     ctx.setContextProperty("initialScreen", args.screen)
     ctx.setContextProperty("initialOp", args.op)

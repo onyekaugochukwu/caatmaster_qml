@@ -14,7 +14,7 @@ Window {
     color: theme.t.app
     title: backend.hasProject ? backend.projectName + (backend.dirty ? " •" : "") + " – CaatMaster" : "CaatMaster"
 
-    property string screen: ["split", "operation", "palette", "ai", "aisettings"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
+    property string screen: ["split", "operation", "palette", "ai", "aisettings", "report"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
     property bool closing: false
 
     // ------------------------------------------------------------ commands
@@ -72,6 +72,8 @@ Window {
         window: win
         crumbs: !backend.hasProject ? [] : win.screen === "home" ? [backend.clientName, backend.projectName].filter(function(s){ return s !== "" })
               : win.screen === "sql" ? [backend.projectName, "SQL"]
+              : win.screen === "tests" ? [backend.projectName, "Tests"]
+              : win.screen === "findings" ? [backend.projectName, "Findings"]
               : win.screen === "gallery" ? ["Design system", "Components"]
               : [backend.projectName, backend.datasetName].filter(function(s){ return s !== "" })
         onSearchRequested: palette.open()
@@ -104,7 +106,7 @@ Window {
             { key: "data", label: "Data", icon: "database" },
             { key: "sql", label: "SQL", icon: "code" },
             { key: "tests", label: "Tests", icon: "chart" },
-            { key: "findings", label: "Findings", icon: "flag" },
+            { key: "findings", label: "Findings", icon: "flag", badge: backend.findings.length ? String(backend.findings.length) : "" },
             { key: "reports", label: "Reports", icon: "file" },
             { key: "ai", label: "AI assistant", icon: "sparkle" }
         ]
@@ -113,6 +115,7 @@ Window {
             if (key === "data") go("workspace")
             else if (key === "home" || key === "sql" || key === "gallery") go(key)
             else if (key === "ai") aiPanel.shown = !aiPanel.shown
+            else if (key === "tests" || key === "findings") go(key)
             else toast.show("Coming in a later stage of the build", "info")
         }
     }
@@ -145,12 +148,17 @@ Window {
         }
         SqlScreen { anchors.fill: parent; visible: win.screen === "sql" }
         GalleryScreen { anchors.fill: parent; visible: win.screen === "gallery" }
+        TestsScreen { anchors.fill: parent; visible: win.screen === "tests"
+                      onRunTest: function(op) { win.openOperation(op, {}) }
+                      onOpenReport: function(id, n) { backend.openStepReport(id, n) } }
+        FindingsScreen { anchors.fill: parent; visible: win.screen === "findings"
+                         onOpenReport: function(id, n) { backend.openStepReport(id, n) } }
         AiPanel { id: aiPanel; height: parent.height; z: 20; onSettingsRequested: aiSettings.open() }
     }
 
     // ------------------------------------------------------------ dialogs
     Rectangle { anchors.fill: parent; color: theme.t.scrim; z: 50
-                visible: splitDialog.visible || opDialog.visible || aiSettings.visible || newProject.visible || prompt.visible || unsaved.visible || importer.confirming
+                visible: splitDialog.visible || opDialog.visible || aiSettings.visible || reportDialog.visible || newProject.visible || prompt.visible || unsaved.visible || importer.confirming
                 MouseArea { anchors.fill: parent } }
 
     SplitColumnDialog { id: splitDialog }
@@ -172,6 +180,8 @@ Window {
         ]
     }
     AiSettingsDialog { id: aiSettings }
+    ReportDialog { id: reportDialog }
+    Connections { target: backend; function onReportRequested(n) { reportDialog.report = backend.stepReport(n); reportDialog.open() } }
     Connections { target: backend
         function onAiOpenOperation(op, params, mid) { opDialog.aiMessageId = mid; win.openOperation(op, params) } }
     CommandPalette { id: palette; onCommand: function(kind, key) { win.run(kind, key) } }
@@ -200,6 +210,7 @@ Window {
         else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
         else if (initialScreen === "ai") aiPanel.shown = true
         else if (initialScreen === "aisettings") aiSettings.open()
+        else if (initialScreen === "report") backend.openStepReport(backend.datasetId, backend.stepCount)
     }
     Timer { running: screenshotMode && initialScreen === "palette"; interval: 300; onTriggered: palette.open() }
 }

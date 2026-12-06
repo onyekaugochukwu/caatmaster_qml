@@ -15,6 +15,7 @@ Modal {
     property int rev: 0               // bumps when values change, for bindings
     property bool asNewDataset: false
     property string aiMessageId: ""
+    property int previewTab: 0
     onClosed: aiMessageId = ""
     title: info.name || ""
     subtitle: (info.category || "") + "  ·  " + backend.datasetName + "  ·  " + backend.rowCount.toLocaleString(Qt.locale("en_US"), "f", 0) + " rows"
@@ -32,16 +33,17 @@ Modal {
         for (var i = 0; i < info.fields.length; i++) {
             var f = info.fields[i]
             if (preset && preset[f.key] !== undefined) { v[f.key] = preset[f.key]; continue }
-            if (f.default !== undefined && f.default !== null) v[f.key] = f.default
+            if (f.default !== undefined && f.default !== null) v[f.key] = (typeof f.default === "object") ? JSON.parse(JSON.stringify(f.default)) : f.default
             else if (f.kind === "column" && f.required) v[f.key] = guessColumn(f, cols)
             else if (f.kind === "columns" && f.required) v[f.key] = guessGroupColumn(f, cols)
             else if (f.kind === "select" && f.options.length) v[f.key] = f.options[0]
             else if (f.kind === "dataset" && backend.otherDatasetNames.length) v[f.key] = backend.otherDatasetNames[0]
             else if (f.kind === "conditions") v[f.key] = [{ column: backend.inspectColumn, operator: "==", value: "" }]
             else if (f.kind === "renames") v[f.key] = [{ old_name: backend.inspectColumn, new_name: "" }]
-            else if (f.kind === "mapping") v[f.key] = [{ from: "", to: "" }]
+            else if (f.kind === "mapping") v[f.key] = [{ from: "", to: f.options && f.options.length ? f.options[0] : "" }]
+            else if (f.kind === "conflicts") v[f.key] = [{ a: "", b: "", c: "", severity: "High" }]
         }
-        backend.clearOpPreview()
+        backend.clearOpPreview(); previewTab = 0
         values = v; rev++; aiPreviewed = false
         newName.text = ""
         open()
@@ -117,7 +119,7 @@ Modal {
                             sourceComponent: ({ column: cColumn, rightColumn: cColumn, dataset: cSelect, select: cSelect, columns: cMulti,
                                                 datasets: cMulti, multiselect: cMulti, bool: cBool, int: cNumber, float: cNumber,
                                                 longtext: cLong, json: cLong, conditions: cConditions, renames: cRenames,
-                                                mapping: cMapping })[fieldBox.modelData.kind] || cText
+                                                mapping: cMapping, roles: cRoles, numbermap: cNumbers, conflicts: cConflicts })[fieldBox.modelData.kind] || cText
                         }
                         Text { visible: fieldBox.modelData.help !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: fieldBox.modelData.help
                                color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
@@ -132,7 +134,8 @@ Modal {
             Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 20; spacing: 12
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
-                Text { text: "Live preview"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 15; font.weight: Font.DemiBold }
+                Segmented { visible: !!backend.opReport; model: ["Report", "Data"]; currentIndex: root.previewTab; onActivated: function(i) { root.previewTab = i } }
+                Text { visible: !backend.opReport; text: "Live preview"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 15; font.weight: Font.DemiBold }
                 Text { text: root.aiOp ? "first " + (backend.opPreviewInfo.sampleRows || 10) + " rows · each row is one AI call"
                            : backend.opPreviewInfo.sampled ? "first 20,000 rows" : "whole dataset"; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 12 }
                 Btn { visible: root.aiOp; text: root.aiPreviewed ? "Preview again" : "Preview on 10 rows"; compact: true; kind: "soft"; iconName: "sparkle"
@@ -166,7 +169,7 @@ Modal {
             DataGrid {
                 id: pgrid
                 Layout.fillWidth: true; Layout.fillHeight: true
-                visible: backend.opPreviewError === "" && (!root.aiOp || root.aiPreviewed)
+                visible: backend.opPreviewError === "" && (!root.aiOp || root.aiPreviewed) && (!backend.opReport || root.previewTab === 1)
                 model: opPreviewModel
                 profiles: backend.opPreviewColumnProfiles
                 Connections { target: backend; function onOpPreviewChanged() {
@@ -177,6 +180,8 @@ Modal {
                     var n = backend.opPreviewInfo.newColumns || []
                     var i = names.indexOf(n[n.length - 1]); if (i >= 0) pgrid.revealColumn(i) } }
             }
+            ReportView { Layout.fillWidth: true; Layout.fillHeight: true; report: backend.opReport
+                         visible: backend.opPreviewError === "" && !!backend.opReport && root.previewTab === 0 }
             Item { Layout.fillHeight: true; visible: backend.opPreviewError !== "" || (root.aiOp && !root.aiPreviewed) }
         }
     }
@@ -238,8 +243,85 @@ Modal {
         RowsEditor { fieldKey: parent.f.key; columns: [{ k: "old_name", kind: "column", w: 0.5 }, { k: "new_name", kind: "text", w: 0.5, ph: "New name" }]
                      blank: ({ old_name: "", new_name: "" }); addLabel: "Add rename" } }
     Component { id: cMapping
-        RowsEditor { fieldKey: parent.f.key; columns: [{ k: "from", kind: "text", w: 0.5, ph: "When value is" }, { k: "to", kind: "text", w: 0.5, ph: "Replace with" }]
-                     blank: ({ from: "", to: "" }); addLabel: "Add mapping" } }
+        ColumnLayout {
+            property var f: parent.f
+            spacing: 6
+            RowsEditor { Layout.fillWidth: true; fieldKey: parent.f.key
+                columns: parent.f.options && parent.f.options.length
+                         ? [{ k: "from", kind: "text", w: 0.5, ph: "Category" }, { k: "to", kind: "select", w: 0.5, options: parent.f.options }]
+                         : [{ k: "from", kind: "text", w: 0.5, ph: "When value is" }, { k: "to", kind: "text", w: 0.5, ph: "Replace with" }]
+                blank: ({ from: "", to: parent.f.options && parent.f.options.length ? parent.f.options[0] : "" }); addLabel: "Add mapping" }
+            Btn { visible: !!parent.f.fromValuesOf; kind: "soft"; compact: true; iconName: "refresh"; text: "Fill from " + (root.values[parent.f.fromValuesOf] || "column") + " values"
+                  onClicked: { var src = root.values[parent.f.fromValuesOf]; var vals = backend.columnValues(src || "")
+                               var opts = parent.f.options || [""]
+                               root.setValue(parent.f.key, vals.slice(0, 40).map(function(x) { return { from: x, to: opts[0] } })) } }
+        } }
+    Component { id: cRoles
+        Rectangle {
+            property var f: parent.f
+            implicitHeight: rolesCol.implicitHeight + 16; radius: theme.t.radiusMd; color: theme.t.surface2; border.color: theme.t.border
+            Column {
+                id: rolesCol; x: 10; y: 8; width: parent.width - 20; spacing: 6
+                Repeater {
+                    model: parent.parent.f.roles
+                    RowLayout {
+                        required property var modelData
+                        width: rolesCol.width; spacing: 8
+                        Column { Layout.preferredWidth: rolesCol.width * 0.46; spacing: 1
+                            Text { width: parent.width; text: modelData.label + (modelData.required ? "" : "  ·  optional"); wrapMode: Text.Wrap
+                                   color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 12; font.weight: modelData.required ? Font.Medium : Font.Normal }
+                            Text { visible: modelData.help !== ""; width: parent.width; text: modelData.help; wrapMode: Text.Wrap
+                                   color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 10 } }
+                        SelectBox {
+                            Layout.fillWidth: true; implicitHeight: 30; font.pixelSize: 12
+                            readonly property string fk: rolesCol.parent.f.key
+                            model: ["(none)"].concat(backend.columnNames)
+                            Component.onCompleted: { var m = root.values[fk] || {}; currentIndex = Math.max(0, find(m[modelData.key] || "(none)")) }
+                            onActivated: { var m = JSON.parse(JSON.stringify(root.values[fk] || {}))
+                                           if (currentText === "(none)") delete m[modelData.key]; else m[modelData.key] = currentText
+                                           root.setValue(fk, m) }
+                        }
+                    }
+                }
+            }
+        } }
+    Component { id: cNumbers
+        GridLayout {
+            property var f: parent.f
+            columns: 2; rowSpacing: 6; columnSpacing: 8
+            Repeater {
+                model: parent.f.items.length * 2
+                Loader {
+                    required property int index
+                    readonly property var item: parent.f.items[Math.floor(index / 2)]
+                    Layout.fillWidth: index % 2 === 1
+                    sourceComponent: index % 2 === 0 ? numLabel : numField
+                }
+            }
+            Component { id: numLabel; Text { text: parent.item.label; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 12 } }
+            Component { id: numField
+                Field { implicitHeight: 30; font.pixelSize: 12
+                    readonly property string fk: parent.parent.f.key
+                    text: { var m = root.values[fk] || {}; var v = m[parent.item.key]; return v === undefined || v === null ? "" : String(v) }
+                    onTextEdited: { var m = JSON.parse(JSON.stringify(root.values[fk] || {})); m[parent.item.key] = text; root.setValue(fk, m) } } }
+        } }
+    Component { id: cConflicts
+        ColumnLayout {
+            property var f: parent.f
+            spacing: 6
+            Flow { spacing: 6; Layout.fillWidth: true
+                Text { text: "Templates:"; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 12; height: 28; verticalAlignment: Text.AlignVCenter }
+                Repeater {
+                    model: Object.keys(parent.parent.f.templates || {})
+                    Btn { required property string modelData; kind: "soft"; compact: true; text: modelData
+                          onClicked: { var t = parent.parent.parent.f.templates[modelData]
+                                       root.setValue(parent.parent.parent.f.key, t.map(function(p) { return { a: p[0], b: p[1], c: p[2] || "", severity: "High" } })) } }
+                } }
+            RowsEditor { Layout.fillWidth: true; fieldKey: parent.f.key
+                columns: [{ k: "a", kind: "text", w: 0.3, ph: "Role A" }, { k: "b", kind: "text", w: 0.3, ph: "Role B" },
+                          { k: "c", kind: "text", w: 0.18, ph: "Role C" }, { k: "severity", kind: "select", w: 0.22, options: ["Critical", "High", "Medium", "Low"] }]
+                blank: ({ a: "", b: "", c: "", severity: "High" }); addLabel: "Add conflict" }
+        } }
 
     component RowsEditor: ColumnLayout {
         id: re

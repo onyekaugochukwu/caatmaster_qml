@@ -47,6 +47,7 @@ class OpsMixin(QObject):
     def _init_ops(self):
         self.opPreview = PolarsTableModel(parent=self)
         self._op_profiles: List[Dict[str, Any]] = []
+        self._op_report = None
         self._op_preview_info: Dict[str, Any] = {}
         self._op_preview_error = ""
 
@@ -77,7 +78,7 @@ class OpsMixin(QObject):
         if op_id in MULTI_DATASET_OPS:
             return "dataset"
         if d.get("requires_specific_dialog"):
-            return "specific"
+            return "wizard"
         if d["category"] == "ai":
             return "ai"
         return "step"
@@ -88,11 +89,18 @@ class OpsMixin(QObject):
         if not d:
             return {}
         reshape = _type_value(d["type"]) in RESHAPING_TYPES
-        return {"id": op_id, "name": d["display_name"], "description": d.get("description", ""),
+        from .wizards import SPECS, guess_roles
+        fields = self._fields(op_id)
+        kinds = {c: ("num" if t.is_numeric() else "date" if t in (pl.Date, pl.Datetime) else "text") for c, t in self._frame.schema.items()}
+        for f in fields:
+            if f["kind"] == "roles":
+                f["default"] = guess_roles(f["roles"], list(self._frame.columns), kinds)
+        return {"id": op_id, "name": d["display_name"],
+                "description": SPECS.get(op_id, {}).get("intro") or d.get("description", ""),
                 "category": CATEGORY_LABELS.get(d["category"], d["category"]),
                 "icon": CATEGORY_ICONS.get(d["category"], "sparkle"), "kind": self._op_kind(op_id),
                 "defaultNewDataset": reshape or op_id in MULTI_DATASET_OPS,
-                "createsColumns": bool(d.get("creates_columns")), "fields": self._fields(op_id)}
+                "createsColumns": bool(d.get("creates_columns")), "fields": fields}
 
     # ------------------------------------------------------------ form description
     def _fields(self, op_id: str) -> List[Dict[str, Any]]:
@@ -150,7 +158,8 @@ class OpsMixin(QObject):
             if isinstance(d, (list, dict)):
                 f["default"] = json.dumps(d) if kind == "json" else d
             out.append(f)
-        return out
+        from .wizards import apply_spec
+        return apply_spec(op_id, out)
 
     @Slot(str, result="QVariantList")
     def datasetColumns(self, name: str):
@@ -183,6 +192,8 @@ class OpsMixin(QObject):
             v = values.get(key)
             kind = f["kind"]
             empty = v is None or v == "" or v == [] or (isinstance(v, str) and not v.strip())
+            if empty and f.get("default") not in (None, "", [], {}):
+                v, empty = f["default"], False      # same defaults the form would have shown
             if empty:
                 if f["required"] and kind != "bool":
                     raise ValueError(f"{f['label']} is required")
@@ -217,6 +228,15 @@ class OpsMixin(QObject):
                      if r.get("old_name") and r.get("new_name")]
             elif kind == "mapping":
                 v = {str(r["from"]): r["to"] for r in v if str(r.get("from", "")) != ""} if isinstance(v, list) else v
+            elif kind in ("roles", "numbermap", "conflicts"):
+                from .wizards import coerce
+                v = coerce(kind, v)
+                if f["required"] and not v:
+                    raise ValueError(f"{f['label']} is required")
+                if kind == "roles":
+                    missing = [r["label"] for r in f.get("roles", []) if r["required"] and not v.get(r["key"])]
+                    if missing:
+                        raise ValueError("Map " + ", ".join(missing))
             else:
                 v = str(v)
             params[key] = v
@@ -279,6 +299,14 @@ class OpsMixin(QObject):
             removed = [c for c in frame.columns if c not in out.columns]
             self.opPreview.set_frame(out.head(200), new_cols)
             self._op_profiles = column_profiles(out, new_cols)
+            self._op_report = None
+            from . import reports
+            if reports.has_report(op_id) and not extra:
+                metrics = {}
+                try:
+                    self._op_report = reports.build(op_id, out, params, metrics)
+                except Exception as e:
+                    self._op_report = {"title": "Report unavailable", "summary": [], "tables": [], "notes": [str(e)], "chart": None, "verdict": ""}
             self._op_preview_info = {
                 "rowsBefore": frame.height, "rowsAfter": out.height, "colsBefore": frame.width,
                 "colsAfter": out.width, "newColumns": new_cols, "removedColumns": removed,
@@ -286,14 +314,19 @@ class OpsMixin(QObject):
         except Exception as e:
             self.opPreview.set_frame(pl.DataFrame())
             self._op_profiles = []
+            self._op_report = None
             self._op_preview_error = str(e)
         self.opPreviewChanged.emit()
 
     @Slot()
     def clearOpPreview(self):
-        self._op_preview_info, self._op_preview_error, self._op_profiles = {}, "", []
+        self._op_preview_info, self._op_preview_error, self._op_profiles, self._op_report = {}, "", [], None
         self.opPreview.set_frame(pl.DataFrame())
         self.opPreviewChanged.emit()
+
+    @Property("QVariant", notify=opPreviewChanged)
+    def opReport(self):
+        return self._op_report
 
     @Property("QVariantMap", notify=opPreviewChanged)
     def opPreviewInfo(self):

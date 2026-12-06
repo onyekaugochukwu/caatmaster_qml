@@ -92,6 +92,8 @@ class Backend(AiMixin):
     recentChanged = Signal()
     inspectChanged = Signal()
     busyChanged = Signal()
+    findingChanged = Signal()
+    reportRequested = Signal(int)
     toast = Signal(str, str)  # message, kind
 
     def __init__(self, theme_colors_getter, parent=None):
@@ -111,6 +113,8 @@ class Backend(AiMixin):
         self.preview = DictListModel(["before", "parts", "after1", "after2", "split"], self)
         self.sqlResult = PolarsTableModel(parent=self)
         self.sqlProfiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
+        self.findingGrid = PolarsTableModel(parent=self)
+        self._finding_profiles: List[Dict[str, Any]] = []
 
         self.project = None
         self.project_path: Optional[str] = None
@@ -540,7 +544,7 @@ class Backend(AiMixin):
         schema = self._registry.get(op, {}).get("parameter_schema", {})
         parts = []
         for k, v in p.items():
-            if v in (None, "", -1, [], {}):
+            if v in (None, "", -1, [], {}) or (k in schema and schema[k].get("default") == v and k != "column"):
                 continue
             label = schema.get(k, {}).get("label", k.replace("_", " "))
             if isinstance(v, list):
@@ -703,6 +707,70 @@ class Backend(AiMixin):
         total = self._frame.height
         return [{"value": str(v), "count": f"{n:,}", "share": n / total}
                 for v, n in zip(vc[c].to_list(), vc["count"].to_list())]
+
+    # ================================================================ reports & findings
+    @Slot(int, result="QVariant")
+    def stepReport(self, n: int):
+        """Engine analysis report for step n (1-based) of the active dataset."""
+        from . import reports
+        p = self.pipeline
+        if not p or not (1 <= n <= len(p.steps)):
+            return None
+        s = p.steps[n - 1]
+        try:
+            return reports.build(s.operation_id, p.apply(n), s.params, getattr(s, "metrics", {}) or {})
+        except Exception as e:
+            return {"title": "Report unavailable", "summary": [], "tables": [], "notes": [str(e)], "chart": None, "verdict": ""}
+
+    @Property("QVariantList", notify=datasetChanged)
+    def findings(self):
+        from . import reports
+        return reports.findings(self.project, self.dataset.id if self.dataset else "", self._frame)
+
+    @Slot(str, str)
+    def showFindingRows(self, ds_id: str, column: str):
+        """Fill the findings grid with the flagged rows of one flag column."""
+        if not self.project or ds_id not in self.project.datasets:
+            return
+        d = self.project.datasets[ds_id]
+        df = self._frame if self.dataset and d.id == self.dataset.id else d.get_current_dataframe()
+        if column in df.columns:
+            rows = df.filter(pl.col(column))
+            self.findingGrid.set_frame(rows.head(5000), [column])
+            self._finding_profiles = column_profiles(rows, [column])
+            self.findingChanged.emit()
+
+    @Property("QVariantList", notify=findingChanged)
+    def findingProfiles(self):
+        return self._finding_profiles
+
+    @Slot(str, int)
+    def openStepReport(self, ds_id: str, n: int):
+        self.selectDataset(ds_id)
+        self.reportRequested.emit(n)
+
+    @Property("QVariantList", notify=datasetChanged)
+    def testRuns(self):
+        """Every step with an analysis report, across the project's datasets."""
+        from . import reports
+        out = []
+        if not self.project:
+            return out
+        for d in self.project.list_datasets():
+            for i, s in enumerate(d.transformation_pipeline.steps if d.transformation_pipeline else []):
+                if reports.has_report(s.operation_id):
+                    out.append({"dataset": d.name, "datasetId": d.id, "n": i + 1,
+                                "title": self._registry.get(s.operation_id, {}).get("display_name", s.operation_id),
+                                "detail": self.describe_step(s.operation_id, s.params),
+                                "when": s.timestamp.strftime("%d %b, %H:%M") if getattr(s, "timestamp", None) else ""})
+        return out[::-1]
+
+    @Property("QVariantList", notify=datasetChanged)
+    def stepsWithReports(self):
+        from . import reports
+        if not self.pipeline:
+            return []
+        return [i + 1 for i, s in enumerate(self.pipeline.steps) if reports.has_report(s.operation_id)]
 
     # ================================================================ steps
     @Slot()

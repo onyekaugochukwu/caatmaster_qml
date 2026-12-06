@@ -230,6 +230,9 @@ Item {
                         visible: !st.isSource && (sma.containsMouse || hovered)
                         property bool hovered: false
                         anchors.right: parent.right; y: -4; spacing: 0
+                        Btn { kind: "ghost"; compact: true; implicitWidth: 24; implicitHeight: 24; iconName: "chart"
+                              visible: backend.stepsWithReports.indexOf(st.n) >= 0
+                              onHoveredChanged: actions.hovered = hovered; onClicked: backend.openStepReport(backend.datasetId, st.n) }
                         Btn { kind: "ghost"; compact: true; implicitWidth: 24; implicitHeight: 24; iconName: st.on ? "eye" : "eye-off"
                               onHoveredChanged: actions.hovered = hovered; onClicked: backend.setStepEnabled(st.n, !st.on) }
                         Btn { kind: "ghost"; compact: true; implicitWidth: 24; implicitHeight: 24; iconName: "arrow-up"; enabled: st.n > 1
