@@ -11,6 +11,14 @@ pipeline step, and the SQL screen runs DuckDB through `services.sql_query_servic
 
 Download `CaatMaster-Setup-*.exe` from the latest successful **build** run (Actions → build → artifacts) and run it. It installs for the current user only (no administrator rights), adds Start menu and desktop shortcuts, opens `.caat` files, and uninstalls cleanly from *Settings → Apps*.
 
+### Publishing a release
+
+On GitHub: **Releases › Draft a new release**, type a new tag such as `v1.0.0`,
+**Publish release**. The build starts automatically and attaches
+`CaatMaster-Setup-<version>.exe` to that release about 15 minutes later.
+Every push to `main` also builds the installer; it is on the Actions run page
+under *Artifacts*.
+
 ## Run from source
 
 ```powershell

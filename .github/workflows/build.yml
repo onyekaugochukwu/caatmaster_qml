@@ -3,7 +3,8 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
   workflow_dispatch:
 
@@ -72,6 +73,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Installer installs and uninstalls silently
+        timeout-minutes: 8
         shell: pwsh
         run: |
           $setup = Get-ChildItem dist/CaatMaster-Setup-*.exe | Select-Object -First 1
@@ -86,6 +88,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           files: dist/CaatMaster-Setup-*.exe
           generate_release_notes: true
       - uses: actions/upload-artifact@v4
