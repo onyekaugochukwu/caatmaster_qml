@@ -3,8 +3,12 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   windows:
@@ -63,9 +67,27 @@ jobs:
             if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
           } else { $iscc = "iscc" }
           if (-not (Test-Path $iscc) -and $iscc -ne "iscc") { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          & $iscc /DAppVersion=1.0.${{ github.run_number }} installer/CaatMaster.iss
+          $version = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "1.0.${{ github.run_number }}" }
+          & $iscc /DAppVersion=$version installer/CaatMaster.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Installer installs and uninstalls silently
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist/CaatMaster-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\CaatMaster"
+          if (-not (Test-Path "$app\CaatMaster.exe")) { throw "app not installed" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\CaatMaster.exe") { throw "uninstall left files behind" }
+          Write-Host "install + uninstall OK"
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/CaatMaster-Setup-*.exe
+          generate_release_notes: true
       - uses: actions/upload-artifact@v4
         with:
           name: CaatMaster-Setup
