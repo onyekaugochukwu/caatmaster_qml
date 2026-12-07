@@ -84,25 +84,9 @@ class VizMixin(ReportsMixin):
                 "patch.edgecolor": c["surface"]}
 
     def render_chart(self, chart_type: str, params: dict, df: pl.DataFrame, size=(9.0, 5.0), title: str = "") -> bytes:
-        import matplotlib.pyplot as plt
-        from services.ai_service import AGENT_CHART_TYPES, validate_chart_params
-        from services.visualization_service import VisualizationService
-        ok, why = validate_chart_params(chart_type, params, df)
-        if not ok:
-            raise ValueError(why)
+        from services.chart_render import render_png
         self._register_fonts()
-        viz = VisualizationService()     # sets its own style; ours goes on top
-        with plt.rc_context(self._rc()):
-            call = {k: v for k, v in params.items() if v not in (None, "", [])}
-            call["figsize"] = size
-            if title:
-                call["title"] = title
-            fig = getattr(viz, AGENT_CHART_TYPES[chart_type]["method"])(df, **call)
-            for ax in fig.axes:
-                ax.set_facecolor(self._colors()["surface"])
-            data = viz.get_figure_as_image(fig)
-            plt.close(fig)
-        return data
+        return render_png(chart_type, params, df, size, title, colors=self._colors())
 
     @Slot(str, "QVariantMap", float, float, str)
     def renderChart(self, chart_type: str, params, width: float, height: float, title: str):

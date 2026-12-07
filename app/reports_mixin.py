@@ -48,20 +48,6 @@ class ReportsMixin(AiMixin):
             self._mark_dirty()
             self.reportsChanged.emit()
 
-    def _all_test_reports(self) -> List[Dict[str, Any]]:
-        out = []
-        for d in self.project.list_datasets():
-            p = d.transformation_pipeline
-            for i, s in enumerate(p.steps if p else []):
-                if reports.has_report(s.operation_id):
-                    try:
-                        r = reports.build(s.operation_id, p.apply(i + 1), s.params, getattr(s, "metrics", {}) or {})
-                    except Exception as e:
-                        r = {"title": s.operation_id, "summary": [], "tables": [], "notes": [str(e)], "chart": None, "verdict": ""}
-                    r["dataset"], r["step"] = d.name, i + 1
-                    out.append(r)
-        return out
-
     def _chart_png(self, c: dict) -> bytes:
         ds = self.project.datasets.get(c.get("datasetId", ""))
         if ds is None:
@@ -70,119 +56,11 @@ class ReportsMixin(AiMixin):
             raise ValueError("dataset no longer exists")
         return self.render_chart(c["type"], c["params"], ds.get_current_dataframe(), (8.0, 4.2), c.get("title", ""))
 
-    def _benford_png(self, chart: dict) -> bytes:
-        import io
-        import matplotlib.pyplot as plt
-        with plt.rc_context(self._rc()):
-            fig, ax = plt.subplots(figsize=(8, 3.4))
-            x = range(len(chart["labels"]))
-            ax.bar(x, chart["actual"], width=0.55, label=chart["actualLabel"])
-            ax.plot(x, chart["expected"], color=self._colors()["warning"], marker="o", linewidth=2, label=chart["expectedLabel"])
-            ax.set_xticks(list(x), chart["labels"])
-            ax.set_ylabel("%")
-            ax.legend()
-            buf = io.BytesIO()
-            fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
-            plt.close(fig)
-        return buf.getvalue()
-
     def _build_report(self, title: str, author: str, include: List[str]) -> tuple:
-        """Returns (html_with_placeholders, {placeholder: png bytes})."""
-        p = self.project
-        images: Dict[str, bytes] = {}
-        e = html.escape
-        css = """body{font-family:'Segoe UI',Inter,Arial,sans-serif;color:#1d2433;font-size:10.5pt;line-height:1.45;margin:40px}
-h1{font-size:24pt;margin:0 0 4px}h2{font-size:15pt;margin:28px 0 8px;border-bottom:1px solid #d9dde5;padding-bottom:4px}
-h3{font-size:12pt;margin:18px 0 6px}.muted{color:#6b7280}.verdict{padding:8px 12px;background:#eef6ee;border-left:4px solid #2e7d32;font-weight:600}
-.bad{background:#fdecec;border-left-color:#c62828}.warn{background:#fff6e5;border-left-color:#b26a00}
-table{border-collapse:collapse;width:100%;margin:6px 0 12px}th,td{border:1px solid #d9dde5;padding:4px 8px;text-align:left;font-size:9.5pt}
-th{background:#f3f5f8}td.n{text-align:right}img{max-width:100%}"""
-        out = [f"<html><head><meta charset='utf-8'><title>{e(title)}</title><style>{css}</style></head><body>",
-               f"<h1>{e(title)}</h1><p class='muted'>{e(p.client_name or '')}{' · ' if p.client_name else ''}{e(p.name)}<br>"
-               f"Prepared by {e(author or 'CaatMaster')} · {datetime.now():%d %B %Y, %H:%M}</p>"]
-
-        def table(cols, rows):
-            h = "".join(f"<th>{e(str(c))}</th>" for c in cols)
-            b = "".join("<tr>" + "".join(f"<td class='{'n' if _num(v) else ''}'>{e(str(v))}</td>" for v in r) + "</tr>" for r in rows)
-            return f"<table width='100%' cellspacing='0' cellpadding='4'><tr>{h}</tr>{b}</table>"
-
-        def _num(v):
-            try:
-                float(str(v).replace(",", ""))
-                return True
-            except ValueError:
-                return False
-
-        if "overview" in include:
-            info = self.projectInfo
-            out.append("<h2>Engagement overview</h2>")
-            out.append(table(["Item", "Value"], [["Project", p.name], ["Client", p.client_name or "—"],
-                                                ["Engagement", info.get("type", "")], ["Phase", info.get("phase", "").title()],
-                                                ["Datasets", len(p.datasets)], ["Last modified", info.get("modified", "")]]))
-            if p.parameters:
-                out.append("<h3>Parameters</h3>" + table(["Parameter", "Value"], [[k, f"{v:,}" if isinstance(v, (int, float)) else v]
-                                                                                for k, v in p.parameters.items()]))
-        if "datasets" in include:
-            out.append("<h2>Datasets and sources</h2>")
-            rows = []
-            for d in p.list_datasets():
-                try:
-                    df = d.get_current_dataframe()
-                    r, c = f"{df.height:,}", df.width
-                except Exception:
-                    r, c = "—", "—"
-                src = Path(d.source_file_path).name if d.source_file_path else (d.source_operation or "created in CaatMaster")
-                rows.append([d.name, src, r, c, len(d.transformation_pipeline.steps) if d.transformation_pipeline else 0])
-            out.append(table(["Dataset", "Source", "Rows", "Columns", "Steps"], rows))
-        if "trail" in include:
-            out.append("<h2>Audit trail</h2><p class='muted'>Every transformation is replayable from the source data.</p>")
-            for d in p.list_datasets():
-                steps = d.transformation_pipeline.steps if d.transformation_pipeline else []
-                if not steps:
-                    continue
-                out.append(f"<h3>{e(d.name)}</h3>")
-                out.append(table(["#", "Step", "Detail", "When"], [[i + 1, self._registry.get(s.operation_id, {}).get("display_name", s.operation_id)
-                                                                    + ("" if getattr(s, "enabled", True) else " (disabled)"),
-                                                                    self.describe_step(s.operation_id, s.params),
-                                                                    s.timestamp.strftime("%d %b %Y %H:%M") if getattr(s, "timestamp", None) else ""]
-                                                                   for i, s in enumerate(steps)]))
-        if "tests" in include:
-            reps = self._all_test_reports()
-            out.append("<h2>Test results</h2>" + ("" if reps else "<p class='muted'>No tests have been run.</p>"))
-            for i, r in enumerate(reps):
-                out.append(f"<h3>{e(r['title'])} <span class='muted'>· {e(r['dataset'])}, step {r['step']}</span></h3>")
-                if r.get("verdict"):
-                    v = r["verdict"].lower()
-                    cls = "bad" if ("non" in v or "investigate" in v) else "warn" if "marginal" in v else ""
-                    out.append(f"<p class='verdict {cls}'>{e(r['verdict'])}</p>")
-                out.append(table(["Measure", "Value"], [[s["k"], s["v"]] for s in r["summary"] if "verdict" not in s["k"].lower()]))
-                if r.get("chart"):
-                    key = f"img_test_{i}"
-                    images[key] = self._benford_png(r["chart"])
-                    out.append(f"<p><img src='{key}' width='640'></p>")
-                for t in r["tables"]:
-                    out.append(f"<p><b>{e(t['name'])}</b>{' (first 20 rows)' if len(t['rows']) > 20 else ''}</p>" + table(t["columns"], t["rows"][:20]))
-                for n in r["notes"]:
-                    out.append(f"<p class='muted'>{e(n)}</p>")
-        if "findings" in include:
-            fs = self.findings
-            out.append("<h2>Findings</h2>" + ("" if fs else "<p class='muted'>No rows were flagged.</p>"))
-            if fs:
-                out.append(table(["Flag", "Dataset", "Flagged rows", "Of", "Share"],
-                                 [[f["column"].replace("_", " "), f["dataset"], f"{f['count']:,}", f"{f['total']:,}", f"{f['share'] * 100:.1f}%"] for f in fs]))
-        if "charts" in include:
-            charts = p.metadata.get("charts", [])
-            if charts:
-                out.append("<h2>Charts</h2>")
-            for i, c in enumerate(charts):
-                try:
-                    key = f"img_chart_{i}"
-                    images[key] = self._chart_png(c)
-                    out.append(f"<h3>{e(c.get('title') or c['type'].title())} <span class='muted'>· {e(c.get('dataset', ''))}</span></h3><p><img src='{key}' width='640'></p>")
-                except Exception as ex:
-                    out.append(f"<p class='muted'>Chart unavailable: {e(str(ex))}</p>")
-        out.append("<p class='muted' style='margin-top:32px'>Generated by CaatMaster.</p></body></html>")
-        return "".join(out), images
+        """Returns (html_with_placeholders, {placeholder: png bytes}) from the engine's report builder."""
+        from services.engagement_report import build_html
+        return build_html(self.project, title, author, include, chart_png=self._chart_png,
+                          colors=self._colors(), embed_images=False)
 
     @Slot(str, str, "QVariantList", str)
     def exportReport(self, title: str, author: str, include, path: str):
@@ -227,26 +105,8 @@ th{background:#f3f5f8}td.n{text-align:right}img{max-width:100%}"""
         if not path.lower().endswith(".xlsx"):
             path += ".xlsx"
         try:
-            sheets: Dict[str, pl.DataFrame] = {}
-            trail = []
-            for d in self.project.list_datasets():
-                for i, s in enumerate(d.transformation_pipeline.steps if d.transformation_pipeline else []):
-                    trail.append({"Dataset": d.name, "Step": i + 1,
-                                  "Operation": self._registry.get(s.operation_id, {}).get("display_name", s.operation_id),
-                                  "Detail": self.describe_step(s.operation_id, s.params),
-                                  "Enabled": bool(getattr(s, "enabled", True))})
-            sheets["Audit trail"] = pl.DataFrame(trail) if trail else pl.DataFrame({"Dataset": []})
-            for r in self._all_test_reports():
-                base = f"{r['dataset'][:12]} s{r['step']}"
-                sheets[f"{base} summary"[:31]] = pl.DataFrame({"Measure": [s["k"] for s in r["summary"]], "Value": [s["v"] for s in r["summary"]]})
-                for j, t in enumerate(r["tables"][:2]):
-                    sheets[f"{base} t{j + 1}"[:31]] = pl.DataFrame([dict(zip(t["columns"], row)) for row in t["rows"]]) if t["rows"] else pl.DataFrame({c: [] for c in t["columns"]})
-            f = self.findings
-            sheets["Findings"] = pl.DataFrame([{k: x[k] for k in ("dataset", "column", "count", "total")} for x in f]) if f else pl.DataFrame({"dataset": []})
-            import xlsxwriter  # noqa: F401  (polars needs it)
-            with xlsxwriter.Workbook(path) as wb:
-                for name, df in sheets.items():
-                    df.write_excel(wb, worksheet=name, autofit=True)
+            from services.engagement_report import write_workbook
+            path = write_workbook(self.project, path)
             self.toast.emit(f"Workbook saved: {Path(path).name}", "success")
         except Exception as ex:
             self.toast.emit(f"Couldn't build the workbook: {ex}", "error")
