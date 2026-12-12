@@ -21,8 +21,6 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -30,7 +28,10 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller pypdfium2
+          pip install -r requirements.txt pyinstaller pypdfium2 pytest
+
+      - name: Engine tests
+        run: python -m pytest engine/tests -q -p no:cacheprovider
 
       - name: Smoke tests (engine through the QML backend)
         run: |
@@ -52,7 +53,11 @@ jobs:
           python -m app.main --screen ai --demo-ai --shot shots-ci/ai.png
 
       - name: Build app (PyInstaller)
-        run: pyinstaller caatmaster_qml.spec --noconfirm
+        shell: pwsh
+        run: |
+          # Record the commit so Help > About and run manifests can name it.
+          "COMMIT = `"$("${{ github.sha }}".Substring(0, 7))`"" | Out-File -Encoding utf8 engine/src/caatmaster/_build.py
+          pyinstaller caatmaster_qml.spec --noconfirm
 
       - name: Packaged app starts and renders
         shell: pwsh
@@ -100,3 +105,69 @@ jobs:
         with:
           name: screenshots-windows
           path: shots-ci/
+
+  engine-package:
+    # The engine as a pip-installable package. It must install and work
+    # without Qt, so servers, containers and orchestrators can use it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build wheel and source package
+        run: |
+          echo "COMMIT = \"${GITHUB_SHA::7}\"" > engine/src/caatmaster/_build.py
+          python -m pip install --upgrade pip build
+          python -m build engine --outdir dist-engine
+      - name: Installs without Qt and opens a project
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install dist-engine/*.whl
+          /tmp/clean/bin/python - <<'PY'
+          import importlib.util, tempfile, os
+          assert importlib.util.find_spec("PySide6") is None, "the engine must not pull in PySide6"
+          import polars as pl, caatmaster
+          from caatmaster.core.project_manager import Project, Dataset
+          from caatmaster.core.caat_format import save_caat, load_caat
+          p = Project(name="check"); p.add_dataset(Dataset(name="t", dataframe=pl.DataFrame({"a": [1, 2]})))
+          path = os.path.join(tempfile.mkdtemp(), "check.caat")
+          save_caat(p, path)
+          assert load_caat(path).list_datasets()[0].get_current_dataframe().height == 2
+          print("caatmaster", caatmaster.__version__, caatmaster.build_commit(), "installs without Qt")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caatmaster-engine
+          path: dist-engine/*
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: dist-engine/*
+
+  pypi:
+    # Switched off until the caatmaster name is registered on PyPI and
+    # Trusted Publishing is set up for this repository. To switch it on, add
+    # a repository variable PUBLISH_TO_PYPI = true (Settings > Secrets and
+    # variables > Actions > Variables). Nothing else waits on this job.
+    needs: engine-package
+    if: github.event_name == 'release' && vars.PUBLISH_TO_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: caatmaster-engine
+          path: dist-engine
+      - name: Release tag matches the engine version
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          ls dist-engine/caatmaster-${want}-*.whl >/dev/null 2>&1 || { echo "No wheel for version $want: set __version__ in engine/src/caatmaster/__init__.py to match the release tag."; ls dist-engine; exit 1; }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist-engine

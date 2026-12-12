@@ -168,7 +168,10 @@ class ReportsMixin(AiMixin):
         import platform
         import duckdb
         import PySide6
-        return {"python": platform.python_version(), "qt": PySide6.__version__, "polars": pl.__version__,
+        import caatmaster
+        commit = caatmaster.build_commit()
+        return {"engine": caatmaster.__version__ + (f" ({commit})" if commit else ""),
+                "python": platform.python_version(), "qt": PySide6.__version__, "polars": pl.__version__,
                 "duckdb": duckdb.__version__, "os": f"{platform.system()} {platform.release()}"}
 
     # ================================================================ sign-in

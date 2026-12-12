@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "CaatMaster audit analytics engine: safe data import, transformation steps, audit tests, reports and the .caat project format."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Proprietary" }
+license = "Apache-2.0"
+license-files = ["LICENSE.md"]
 authors = [{ name = "Onyeka Ugochukwu" }]
 # Qt-free on purpose: the engine must install on servers, in containers and
 # in orchestrator workers. PySide6 belongs to the desktop app only.

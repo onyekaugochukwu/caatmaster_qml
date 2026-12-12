@@ -135,7 +135,7 @@ Item {
                         Text { text: "CaatMaster"; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 18; font.weight: Font.DemiBold }
                         Text { text: "Audit analytics for Windows"; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 12 } } }
                 Repeater {
-                    model: [["Python", backend.about.python], ["Qt for Python", backend.about.qt], ["Polars", backend.about.polars], ["DuckDB", backend.about.duckdb], ["System", backend.about.os]]
+                    model: [["CaatMaster engine", backend.about.engine], ["Python", backend.about.python], ["Qt for Python", backend.about.qt], ["Polars", backend.about.polars], ["DuckDB", backend.about.duckdb], ["System", backend.about.os]]
                     RowLayout { required property var modelData; Layout.preferredWidth: 360
                         Text { text: modelData[0]; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13; Layout.fillWidth: true }
                         Text { text: modelData[1]; color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 13; font.weight: Font.Medium } }

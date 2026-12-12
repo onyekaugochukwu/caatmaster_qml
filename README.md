@@ -48,7 +48,7 @@ Screenshots without a display: `python -m app.main --screen split --theme ledger
 | 5 | Charts (14 engine chart types, rendered in the app theme, pin to report); engagement report (PDF, web page, Excel workbook) from overview, parameters, datasets, audit trail, test reports, findings and charts; Settings (themes, AI providers and activity log, ML models, sign-in, about); optional sign-in | done |
 | 6 | Windows: PyInstaller folder build, one-click per-user installer (no admin; Start menu, desktop, .caat association; clean uninstall), CI that runs the smoke tests, renders every screen and launches the packaged app | done |
 
-Tests: `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) , `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO) and `python tests/smoke_reports.py` (charts and report exports).
+Tests: `python -m pytest engine/tests` (engine), `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) , `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO) and `python tests/smoke_reports.py` (charts and report exports).
 
 ## What's here
 

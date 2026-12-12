@@ -6,3 +6,4 @@ dist/
 shots-ci/
 *.spec.bak
 *.egg-info/
+engine/src/caatmaster/_build.py
