@@ -351,6 +351,8 @@ class Backend(VizMixin):
             base = name.strip() or (Path(path).stem + (f"_{sheet}" if sheet else ""))
             ds = Dataset(name=self._unique_name(base), dataframe=df,
                          source_file_path=path, source_sheet_name=sheet or None)
+            from caatmaster.core.project_manager import file_fingerprint
+            ds.fingerprint = file_fingerprint(path, df, sheet or None)
             ds.set_pipeline(self._Pipeline(df))
             ds.transformation_pipeline.set_parameters(self.project.parameters)
             self.project.add_dataset(ds)
@@ -371,10 +373,15 @@ class Backend(VizMixin):
             name, i = f"{base}_{i}", i + 1
         return name
 
-    def add_derived_dataset(self, name: str, df: pl.DataFrame, sources: List[str], op: str):
-        """Used by operations that produce a new dataset (summaries, joins, tests)."""
+    def add_derived_dataset(self, name: str, df: pl.DataFrame, sources: List[str], op: str,
+                            params: Optional[Dict[str, Any]] = None, output: Optional[str] = None):
+        """Used by operations that produce a new dataset (summaries, joins, tests).
+        `params` (and `output`, for operations that make several datasets) are
+        the recipe that lets the dataset be rebuilt from its parents; without
+        them it is kept as a snapshot."""
         from caatmaster.core.project_manager import Dataset
-        ds = Dataset(name=self._unique_name(name), dataframe=df, source_dataset_ids=sources, source_operation=op)
+        ds = Dataset(name=self._unique_name(name), dataframe=df, source_dataset_ids=sources, source_operation=op,
+                     source_params=params, source_output=output)
         ds.set_pipeline(self._Pipeline(df))
         ds.transformation_pipeline.set_parameters(self.project.parameters)
         self.project.add_dataset(ds)
@@ -404,7 +411,7 @@ class Backend(VizMixin):
     def duplicateDataset(self, ds_id: str):
         if self.project and ds_id in self.project.datasets:
             src = self.project.datasets[ds_id]
-            self.add_derived_dataset(src.name + "_copy", src.get_current_dataframe(), [ds_id], "duplicate")
+            self.add_derived_dataset(src.name + "_copy", src.get_current_dataframe(), [ds_id], "duplicate", {})
 
     @Slot(str)
     def deleteDataset(self, ds_id: str):
@@ -914,8 +921,13 @@ class Backend(VizMixin):
     @Slot(str, str)
     def sqlResultToDataset(self, query: str, name: str):
         if self.sqlResult.frame.width and self.project:
-            self.add_derived_dataset(name or "Query_result", self.sqlResult.frame,
-                                     [self.dataset.id] if self.dataset else [], "sql_query")
+            # The query names tables by dataset name, and datasets can be
+            # renamed: record which dataset each table name meant.
+            tables = {sql_name(d.name): d.id for d in self.project.list_datasets()
+                      if re.search(rf"\b{re.escape(sql_name(d.name))}\b", query, flags=re.IGNORECASE)}
+            parents = list(dict.fromkeys(tables.values())) or ([self.dataset.id] if self.dataset else [])
+            self.add_derived_dataset(name or "Query_result", self.sqlResult.frame, parents, "sql_query",
+                                     {"query": query, "tables": tables})
             self.toast.emit(f"Created dataset {self.dataset.name}", "success")
 
     @Slot(str)

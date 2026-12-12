@@ -18,7 +18,9 @@ class Dataset:
 
     def __init__(self, id: str = None, name: str = "", dataframe: pl.DataFrame = None,
                  source_file_path: str = None, source_sheet_name: str = None,
-                 source_dataset_ids: List[str] = None, source_operation: str = None):
+                 source_dataset_ids: List[str] = None, source_operation: str = None,
+                 source_params: Optional[Dict[str, Any]] = None, source_output: Optional[str] = None,
+                 input_slot: Optional[str] = None, recipe_kind: Optional[str] = None):
         self.id = id or str(uuid.uuid4())
         self.name = name
         self.original_dataframe: pl.DataFrame = dataframe
@@ -33,6 +35,20 @@ class Dataset:
         # the Dependencies view. Empty for a plain file import or paste.
         self.source_dataset_ids: List[str] = source_dataset_ids or []
         self.source_operation: Optional[str] = source_operation
+        # The rest of the recipe for a derived dataset: the operation's
+        # parameters (or {"query": ...} for SQL) and, for operations that
+        # produce several datasets, which output this one is. None means the
+        # recipe is unknown, so the dataset can only be kept as a snapshot.
+        self.source_params: Optional[Dict[str, Any]] = source_params
+        self.source_output: Optional[str] = source_output
+        # Named input slot ("GL", "Vendors") for a dataset that comes from
+        # outside the project. Stays fixed when the dataset is renamed, so a
+        # workflow can be pointed at next period's file by slot name.
+        self.input_slot: Optional[str] = input_slot
+        # "input" | "derived" | "snapshot"; None = work it out (recipe_kind()).
+        self._recipe_kind: Optional[str] = recipe_kind
+        # File fingerprint taken at import: sha256, size, record count, ...
+        self.fingerprint: Optional[Dict[str, Any]] = None
         self.metadata: Dict[str, Any] = {
             "created_at": datetime.now().isoformat(),
             "version": "1.0",
@@ -40,6 +56,26 @@ class Dataset:
             "column_count": len(dataframe.columns) if dataframe is not None else 0,
             "columns": list(dataframe.columns) if dataframe is not None else []
         }
+
+    # Operations whose result cannot be reproduced from a recipe.
+    NON_REPRODUCIBLE_OPERATIONS = {"ai_agent"}
+
+    def recipe_kind(self) -> str:
+        """How this dataset is rebuilt: "input" (read from outside the
+        project), "derived" (recomputed from its parent datasets) or
+        "snapshot" (a frozen copy, kept as it is)."""
+        if self._recipe_kind:
+            return self._recipe_kind
+        if self.source_operation:
+            if self.source_params is not None and self.source_operation not in self.NON_REPRODUCIBLE_OPERATIONS:
+                return "derived"
+            return "snapshot"
+        return "input"
+
+    def set_recipe_kind(self, kind: Optional[str]):
+        if kind not in (None, "input", "derived", "snapshot"):
+            raise ValueError(f"Unknown recipe kind: {kind}")
+        self._recipe_kind = kind
 
     def set_pipeline(self, pipeline):
         """Set the transformation pipeline for this dataset."""
@@ -74,6 +110,7 @@ class Dataset:
         from .data_processor import LegacyDataProcessor
         processor = LegacyDataProcessor()
         fresh_df = processor.read_file(self.source_file_path, self.source_sheet_name)
+        self.fingerprint = file_fingerprint(self.source_file_path, fresh_df, self.source_sheet_name)
 
         if self.transformation_pipeline:
             self.transformation_pipeline.refresh_source(fresh_df)
@@ -160,6 +197,11 @@ class Dataset:
             "source_sheet_name": self.source_sheet_name,
             "source_dataset_ids": self.source_dataset_ids,
             "source_operation": self.source_operation,
+            "source_params": self.source_params,
+            "source_output": self.source_output,
+            "input_slot": self.input_slot,
+            "recipe_kind": self.recipe_kind(),
+            "fingerprint": self.fingerprint,
             # Note: Dataframe is stored separately in the export format
         }
 
@@ -173,8 +215,13 @@ class Dataset:
             source_file_path=data.get("source_file_path"),
             source_sheet_name=data.get("source_sheet_name"),
             source_dataset_ids=data.get("source_dataset_ids"),
-            source_operation=data.get("source_operation")
+            source_operation=data.get("source_operation"),
+            source_params=data.get("source_params"),
+            source_output=data.get("source_output"),
+            input_slot=data.get("input_slot"),
+            recipe_kind=data.get("recipe_kind"),
         )
+        dataset.fingerprint = data.get("fingerprint")
         dataset.metadata = data.get("metadata", {})
 
         # Restore pipeline if present
@@ -507,3 +554,25 @@ class ProjectExporter:
                 project.add_dataset(dataset)
 
         return project
+
+def file_fingerprint(path: str, df: Optional[pl.DataFrame] = None, sheet: Optional[str] = None) -> Dict[str, Any]:
+    """Evidence of exactly which file was loaded: its SHA-256 and size, plus
+    (when the loaded frame is given) the rows and columns that came out of it.
+    Recorded at import so a run can prove its inputs and spot a changed file."""
+    import hashlib
+    p = Path(path)
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    fp: Dict[str, Any] = {
+        "file_name": p.name,
+        "sha256": h.hexdigest(),
+        "size_bytes": p.stat().st_size,
+        "sheet": sheet,
+        "taken_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    if df is not None:
+        fp["rows_loaded"] = df.height
+        fp["columns"] = {c: str(t) for c, t in df.schema.items()}
+    return fp

@@ -188,11 +188,11 @@ class OpsMixin(QObject):
                         src.append(r.id)
                 if extra:
                     for n, df in extra:
-                        self.add_derived_dataset(f"{self.dataset.name}_{n}", df, src[:1], op_id)
+                        self.add_derived_dataset(f"{self.dataset.name}_{n}", df, src[:1], op_id, dict(params), str(n))
                     self.toast.emit(f"{label}: created {len(extra)} datasets", "success")
                 else:
                     name = new_name.strip() or f"{self.dataset.name}_{op_id.split('_')[0]}"
-                    ds = self.add_derived_dataset(name, out, src, op_id)
+                    ds = self.add_derived_dataset(name, out, src, op_id, dict(params))
                     self.toast.emit(f"{label}: created {ds.name} · {out.height:,} rows", "success")
             else:
                 self.add_step(op_id, params)
