@@ -41,8 +41,28 @@ def data_path(project_root):
 @pytest.fixture
 def temp_dir():
     """Provide a temporary directory for test artifacts"""
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
         yield Path(tmpdir)
+        _close_sqlite_files_under(tmpdir)
+
+
+def _close_sqlite_files_under(folder: str) -> None:
+    """Close SQLAlchemy sessions and engines whose database file is in
+    `folder`. Windows cannot delete a file that is still open, so without
+    this the temporary folder's cleanup fails after every database test."""
+    import gc
+    try:
+        from sqlalchemy.engine import Engine
+        from sqlalchemy.orm import close_all_sessions
+    except ImportError:
+        return
+    close_all_sessions()
+    folder = str(Path(folder).resolve()).lower()
+    for obj in gc.get_objects():
+        if isinstance(obj, Engine):
+            db = obj.url.database or ""
+            if db and str(Path(db).resolve()).lower().startswith(folder):
+                obj.dispose()
 
 
 @pytest.fixture
