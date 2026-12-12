@@ -99,7 +99,7 @@ def test_missing_and_unknown_inputs(ex, tmp_path):
 def test_inputs_from_environment_and_folder(ex, tmp_path, monkeypatch):
     monkeypatch.setenv("CAATMASTER_INPUT_PAYMENTS", args(ex, "11")["Payments"])
     monkeypatch.setenv("CAATMASTER_INPUT_Vendors", args(ex)["Vendors"])
-    monkeypatch.setenv("CAATMASTER_PARAM_approval_limit", "26000000")
+    monkeypatch.setenv("CAATMASTER_PARAM_APPROVAL_LIMIT", "26000000")    # as Windows would have it
     r = run_workflow(ex / "vendor_payments.caatflow", out_dir=tmp_path / "env")
     assert r.exit_code == 0, r.manifest["run"]["message"]
     assert r.manifest["parameters"]["approval_limit"] == 26_000_000

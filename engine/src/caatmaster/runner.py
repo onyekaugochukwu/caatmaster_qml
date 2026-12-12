@@ -265,9 +265,14 @@ def _run(workflow, inputs, params, out: Path, input_dir, ai_allowed, use_env, ma
 
     # ---- parameters
     parameters = dict(proj_meta.get("parameters") or {})
+
+    def known(name: str) -> str:
+        # Windows upper-cases environment variable names: match the
+        # workflow's own parameter name regardless of case.
+        return next((p for p in parameters if p.lower() == name.lower()), name)
     if use_env:
-        parameters.update(env_params())
-    parameters.update({k: coerce_value(v) for k, v in params.items()})
+        parameters.update({known(k): v for k, v in env_params().items()})
+    parameters.update({known(k): coerce_value(v) for k, v in params.items()})
     manifest["parameters"] = parameters
 
     # ---- AI policy
