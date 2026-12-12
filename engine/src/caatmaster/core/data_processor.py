@@ -4129,6 +4129,39 @@ class TransformationStep:
         self.enabled = enabled
         self.execution_time: Optional[float] = None  # seconds, set on apply()
         self.metrics: Dict[str, Any] = {}  # populated by operations that support it (see _metrics_sink)
+        # Rows going in and coming out, set on apply(): a step that changes
+        # the row count when it isn't meant to is flagged (row_change_note).
+        self.rows_in: Optional[int] = None
+        self.rows_out: Optional[int] = None
+
+
+# Operations whose job includes removing rows, or adding them.
+ROW_REDUCING_OPERATIONS = {
+    "filter_rows", "filter_advanced", "column_value_filter", "remove_rows", "sql_query",
+    "group_summary", "top_bottom", "pivot_table", "dedupe", "remove_duplicates", "sample_rows",
+}
+ROW_ADDING_OPERATIONS = {"unpivot_table", "split_into_rows", "append_datasets", "sql_query"}
+
+
+def row_change_note(step: "TransformationStep") -> Optional[Tuple[str, str]]:
+    """(level, message) when a step's row count change needs the auditor's
+    attention, else None. level is "warning" or "info"."""
+    a, b = step.rows_in, step.rows_out
+    if a is None or b is None or a == b or not step.enabled:
+        return None
+    op = step.operation_id
+    diff = b - a
+    if op == "join_datasets":
+        if diff > 0:
+            return ("warning", f"the join added {diff:,} rows: some keys match more than one row on the other side")
+        return ("info", f"{-diff:,} rows had no match and were left out by the join")
+    reducing = op in ROW_REDUCING_OPERATIONS or any(w in op for w in ("filter", "dedup", "distinct", "sample"))
+    adding = op in ROW_ADDING_OPERATIONS or any(w in op for w in ("forecast", "arima", "explode"))
+    if diff < 0 and not reducing:
+        return ("warning", f"{-diff:,} rows were lost by a step that isn't meant to remove rows")
+    if diff > 0 and not adding:
+        return ("warning", f"{diff:,} rows were added by a step that isn't meant to add rows")
+    return None
 
 
 class TransformationPipeline:
@@ -4260,6 +4293,7 @@ class TransformationPipeline:
         # Apply steps from the cached point up to the target
         for i in range(start_step_idx, target_step_idx):
             step = self.steps[i]
+            step.rows_in = current_df.height
             if step.enabled:
                 start_time = time.perf_counter()
                 # Merge in current parameters without mutating step.params
@@ -4285,6 +4319,7 @@ class TransformationPipeline:
                 # Disabled steps pass the dataframe through unchanged —
                 # lets a user turn a step off without losing/reordering it.
                 step.execution_time = None
+            step.rows_out = current_df.height
             # Cache the result of this step
             self._cache[i + 1] = current_df
 
@@ -4486,9 +4521,20 @@ class LegacyDataProcessor:
     # =========================================================================
 
     def read_file(self, file_path: str, sheet_name: str = None) -> pl.DataFrame:
-        """Read various file formats using Polars, with column names
-        trimmed of leading/trailing whitespace (see _trim_column_names)."""
-        return self._trim_column_names(self._read_file_impl(file_path, sheet_name))
+        """Read a file with full accounting (see core.safe_import): every
+        record is loaded or the read fails. Raises SafeImportError, carrying
+        the full result (rejected rows with line numbers and reasons), when
+        any record could not be loaded. The full result of the last read is
+        kept in self.last_import."""
+        from .safe_import import safe_read, SafeImportError
+        result = safe_read(file_path, sheet_name)
+        self.last_import = result
+        if not result.passes():
+            r = result.report
+            first = result.rejects.head(3).to_dicts()
+            where = "; ".join(f"line {x['line']}: {x['reason']}" for x in first)
+            raise SafeImportError(f"{r.file_name}: {r.statement()}" + (f" ({where})" if where else ""), result)
+        return self._trim_column_names(result.frame)
 
     @staticmethod
     def detect_text_file_format(file_path: str, sample_lines: int = 50) -> Dict[str, Any]:

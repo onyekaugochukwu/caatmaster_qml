@@ -49,6 +49,13 @@ class Dataset:
         self._recipe_kind: Optional[str] = recipe_kind
         # File fingerprint taken at import: sha256, size, record count, ...
         self.fingerprint: Optional[Dict[str, Any]] = None
+        # Safe-import accounting for an input: records in file, loaded,
+        # rejected, detected format, column types (ImportReport.to_dict()).
+        self.import_report: Optional[Dict[str, Any]] = None
+        # Rows the import could not load (line, raw, reason), and the data
+        # contract the input is checked against on every refresh.
+        self.rejected_rows: Optional[pl.DataFrame] = None
+        self.contract: Optional[Dict[str, Any]] = None
         self.metadata: Dict[str, Any] = {
             "created_at": datetime.now().isoformat(),
             "version": "1.0",
@@ -107,9 +114,16 @@ class Dataset:
         if not Path(self.source_file_path).exists():
             raise FileNotFoundError(f"Source file not found: {self.source_file_path}")
 
-        from .data_processor import LegacyDataProcessor
-        processor = LegacyDataProcessor()
-        fresh_df = processor.read_file(self.source_file_path, self.source_sheet_name)
+        from .safe_import import safe_read, SafeImportError
+        result = safe_read(self.source_file_path, self.source_sheet_name, contract=self.contract)
+        tolerance = int((self.contract or {}).get("reject_tolerance", 0))
+        if not result.passes(tolerance):
+            r = result.report
+            raise SafeImportError(f"Refresh stopped, the data was not changed: {r.file_name}: {r.statement()}"
+                                  + ("" if r.contract_passed else " · data contract not met"), result)
+        fresh_df = result.frame
+        self.import_report = result.report.to_dict()
+        self.rejected_rows = result.rejects if result.rejects.height else None
         self.fingerprint = file_fingerprint(self.source_file_path, fresh_df, self.source_sheet_name)
 
         if self.transformation_pipeline:
@@ -202,6 +216,8 @@ class Dataset:
             "input_slot": self.input_slot,
             "recipe_kind": self.recipe_kind(),
             "fingerprint": self.fingerprint,
+            "import_report": self.import_report,
+            "contract": self.contract,
             # Note: Dataframe is stored separately in the export format
         }
 
@@ -222,6 +238,8 @@ class Dataset:
             recipe_kind=data.get("recipe_kind"),
         )
         dataset.fingerprint = data.get("fingerprint")
+        dataset.import_report = data.get("import_report")
+        dataset.contract = data.get("contract")
         dataset.metadata = data.get("metadata", {})
 
         # Restore pipeline if present

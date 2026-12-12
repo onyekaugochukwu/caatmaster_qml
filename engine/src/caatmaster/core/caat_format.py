@@ -128,6 +128,7 @@ def _input_record(dataset: Dataset) -> Dict[str, Any]:
         },
         "fingerprint": fp or None,
         "contract": getattr(dataset, "contract", None),
+        "import_report": getattr(dataset, "import_report", None),
     }
 
 
@@ -345,10 +346,10 @@ def _load_v2_datasets(zf: zipfile.ZipFile, project: Project, label: str) -> None
             "input_slot": node.get("input_slot"),
             "recipe_kind": kind,
             "fingerprint": rec.get("fingerprint"),
+            "import_report": rec.get("import_report"),
+            "contract": rec.get("contract"),
         }
         ds = Dataset.from_dict(meta, df)
-        if rec.get("contract") is not None:
-            ds.contract = rec["contract"]
         if kind == "input":
             rejects = _read_frame(zf, f"data/{node.get('input_slot')}.rejects.parquet")
             if rejects is not None:
@@ -368,6 +369,7 @@ def workflow_document(project: Project, author: Optional[str] = None) -> Dict[st
             fp = rec.pop("fingerprint") or {}
             # The schema seen last time seeds the input's contract.
             rec["expected_columns"] = fp.get("columns")
+            rec.pop("import_report", None)
             rec["source"] = {"file_name": rec["source"]["file_name"], "sheet": rec["source"]["sheet"]}
             inputs[ds.input_slot] = rec
     return {
