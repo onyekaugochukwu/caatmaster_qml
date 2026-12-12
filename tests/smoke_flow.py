@@ -44,6 +44,16 @@ b.sqlResultToDataset("", "By_account")
 b.selectDataset(next(d["id"] for d in b.datasetNames if d["name"] == "GL_Journal_FY2026"))
 b.sqlAsStep("SELECT * FROM gl_journal_fy2026 WHERE Amount > {{materiality}} / 10")
 print("datasets", [d["name"] for d in b.datasetNames], "steps", b.stepCount)
+# Recompute: a step on the GL makes the datasets made from it out of date;
+# updating rebuilds them from the GL's new output.
+assert b.staleCount >= 2, b.staleCount
+b.updateStale()
+assert b.staleCount == 0
+joined = next(d for d in b.project.list_datasets() if d.name == "Joined")
+assert joined.get_current_dataframe().height == b._frame.height, "join not rebuilt from the filtered GL"
+lin = b.lineage
+assert len(lin["nodes"]) == b.datasetCount and len(lin["edges"]) >= 3
+print("recompute ok", [(n["name"], n["kind"]) for n in lin["nodes"]])
 b.exportData("dataset", f"{TMP}/out.xlsx"); b.exportData("sql", f"{TMP}/out.csv")
 b.saveProjectAs(f"{TMP}/flow.caat"); b.closeProject(); b.openProject(f"{TMP}/flow.caat")
 print("reopened", b.projectName, b.datasetCount, b.datasetName, b.stepCount, b.rowCount)

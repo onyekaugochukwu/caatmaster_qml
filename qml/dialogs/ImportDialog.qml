@@ -58,7 +58,7 @@ Item {
         footer: [
             Btn { text: "Cancel"; onClicked: confirm.close() },
             Btn { text: root.rejected > 0 ? "Import, set aside " + root.n(root.rejected) + (root.rejected === 1 ? " row" : " rows") : "Import"
-                  kind: "primary"; iconName: "upload"; enabled: !root.hasError && !!root.info && root.info.reconciles
+                  kind: "primary"; iconName: "upload"; enabled: !root.hasError && !!root.info && root.info.reconciles === true
                   onClicked: if (backend.importInspected(dsName.text, root.rejected > 0)) confirm.close() }
         ]
         ColumnLayout {

@@ -27,7 +27,7 @@ def main(argv=None) -> int:
     os.environ.setdefault("MPLBACKEND", "Agg")   # charts are rendered to PNG, often off the GUI thread
     parser = argparse.ArgumentParser()
     parser.add_argument("--theme", default="fluent_light")
-    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette", "ai", "aisettings", "tests", "findings", "report", "charts", "reports", "settings", "import"])
+    parser.add_argument("--screen", default="home", choices=["home", "workspace", "split", "sql", "gallery", "operation", "palette", "ai", "aisettings", "tests", "findings", "report", "charts", "reports", "settings", "import", "lineage"])
     parser.add_argument("--shot", help="Render to this PNG and exit")
     parser.add_argument("--size", default="1440x900")
     parser.add_argument("--software", action="store_true", help="Force the software renderer")

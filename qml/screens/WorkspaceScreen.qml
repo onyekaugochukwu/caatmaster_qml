@@ -49,11 +49,16 @@ Item {
         id: dsMenu
         property string dsId: ""
         property string dsName: ""
+        property string dsKind: ""
         items: [
             { key: "open", label: "Open", icon: "table" },
             { key: "rename", label: "Rename…", icon: "edit" },
             { key: "duplicate", label: "Duplicate", icon: "copy" },
             { key: "sql", label: "Query with SQL", icon: "code" },
+            { separator: true },
+            { key: "rebuild", label: "Rebuild from parents", icon: "refresh", disabled: dsMenu.dsKind !== "derived" },
+            dsMenu.dsKind === "snapshot" ? { key: "unfreeze", label: "Rebuild on refresh", icon: "derived" }
+                                         : { key: "freeze", label: "Keep as snapshot", icon: "pin", disabled: dsMenu.dsKind !== "derived" },
             { separator: true },
             { key: "delete", label: "Delete dataset", icon: "trash", danger: true }
         ]
@@ -63,6 +68,9 @@ Item {
             else if (key === "duplicate") backend.duplicateDataset(dsId)
             else if (key === "sql") { backend.selectDataset(dsId); root.sqlRequested() }
             else if (key === "delete") root.deleteRequested(dsId, dsName)
+            else if (key === "rebuild") backend.rebuildDataset(dsId)
+            else if (key === "freeze") backend.setSnapshot(dsId, true)
+            else if (key === "unfreeze") backend.setSnapshot(dsId, false)
         }
     }
     MenuPopup {
@@ -124,6 +132,8 @@ Item {
                     required property bool derived
                     required property bool active
                     required property int depth
+                    required property string kind
+                    required property bool stale
                     readonly property bool shown: dsFilter.text === "" || name.toLowerCase().indexOf(dsFilter.text.toLowerCase()) >= 0
                     width: ListView.view.width
                     height: shown ? 34 : 0; visible: shown
@@ -132,21 +142,23 @@ Item {
                     Row {
                         x: 10 + Math.min(depth, 4) * 14; anchors.verticalCenter: parent.verticalCenter; spacing: 9
                         width: parent.width - x - rowsT.implicitWidth - 20
-                        Icon { name: derived ? "derived" : "table"; size: 15; color: active ? theme.t.accentText : theme.t.text3; anchors.verticalCenter: parent.verticalCenter }
+                        Icon { name: kind === "snapshot" ? "pin" : derived || kind === "derived" ? "derived" : "table"; size: 15
+                               color: stale ? theme.t.warningText : active ? theme.t.accentText : theme.t.text3; anchors.verticalCenter: parent.verticalCenter }
                         Text { text: name; color: active ? theme.t.accentText : theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 13
                                font.weight: active ? Font.DemiBold : Font.Normal; anchors.verticalCenter: parent.verticalCenter
-                               elide: Text.ElideRight; width: parent.width - 24 }
+                               elide: Text.ElideRight; width: parent.width - 24 - (stale ? 12 : 0) }
+                        Rectangle { visible: stale; width: 6; height: 6; radius: 3; color: theme.t.warning; anchors.verticalCenter: parent.verticalCenter }
                     }
                     Text { id: rowsT; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                            visible: !dma.containsMouse; text: rows; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11; font.features: { "tnum": 1 } }
                     MouseArea { id: dma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onClicked: function(m) {
-                            if (m.button === Qt.RightButton) { dsMenu.dsId = dsRow.id; dsMenu.dsName = dsRow.name; dsMenu.openAt(mapToItem(root, m.x, m.y).x, mapToItem(root, m.x, m.y).y) }
+                            if (m.button === Qt.RightButton) { dsMenu.dsId = dsRow.id; dsMenu.dsName = dsRow.name; dsMenu.dsKind = dsRow.kind; dsMenu.openAt(mapToItem(root, m.x, m.y).x, mapToItem(root, m.x, m.y).y) }
                             else backend.selectDataset(dsRow.id) } }
                     Btn { visible: dma.containsMouse || dsMenu.visible && dsMenu.dsId === dsRow.id; kind: "ghost"; compact: true; iconName: "more"; implicitWidth: 26; implicitHeight: 26
                           anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
-                          onClicked: { dsMenu.dsId = dsRow.id; dsMenu.dsName = dsRow.name; dsMenu.openBelow(this) } }
+                          onClicked: { dsMenu.dsId = dsRow.id; dsMenu.dsName = dsRow.name; dsMenu.dsKind = dsRow.kind; dsMenu.openBelow(this) } }
                 }
             }
             Card {
@@ -357,10 +369,20 @@ Item {
                     Chip { visible: backend.completeness !== ""; text: backend.completeness; tone: backend.completenessTone
                            iconName: backend.completenessTone === "success" ? "check" : "alert" } } }
             Btn { iconName: "refresh"; implicitWidth: 34; visible: backend.canRefresh; onClicked: backend.refreshFromSource()
-                  ToolTipBubble { text: "Re-read the source file and replay all steps"; shown: parent.hovered && !screenshotMode; y: 40; x: -200 } }
+                  ToolTipBubble { text: backend.datasetKind === "derived" ? "Rebuild from its parents, then everything made from it"
+                                        : "Re-read the source file, replay the steps, and rebuild everything made from it"
+                                  shown: parent.hovered && !screenshotMode; y: 40; x: -260 } }
             Btn { text: "Split column"; iconName: "split"; onClicked: root.splitRequested() }
             Btn { id: testBtn; text: "Run test"; kind: "primary"; iconName: "play"; trailingIcon: "chevron-down"
                   onClicked: { testMenu.items = root.auditItems(); testMenu.openBelow(testBtn) } }
+        }
+        Rectangle {
+            visible: backend.staleNote !== ""; Layout.fillWidth: true; implicitHeight: 44; radius: theme.t.radiusMd; color: theme.t.warningSoft
+            Icon { x: 14; anchors.verticalCenter: parent.verticalCenter; name: "alert"; size: 16; color: theme.t.warningText }
+            Text { x: 40; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 180; elide: Text.ElideRight
+                   text: backend.staleNote + " The data shown may not match it."; color: theme.t.warningText; font.family: theme.t.fontUi; font.pixelSize: 13 }
+            Btn { anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; compact: true
+                  text: "Update"; iconName: "refresh"; onClicked: backend.rebuildDataset(backend.datasetId) }
         }
         Tabs { id: viewTabs; Layout.fillWidth: true; model: ["Data", "Profile"]; currentIndex: 0 }
         RowLayout {

@@ -109,7 +109,7 @@ class Backend(VizMixin):
         self.grid = PolarsTableModel(parent=self)
         self.profiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
         self.steps = DictListModel(["n", "title", "detail", "latest", "on", "op", "isSource", "rows", "rowNote", "rowLevel"], self)
-        self.datasets = DictListModel(["id", "name", "rows", "derived", "active", "depth"], self)
+        self.datasets = DictListModel(["id", "name", "rows", "derived", "active", "depth", "kind", "stale"], self)
         self.preview = DictListModel(["before", "parts", "after1", "after2", "split"], self)
         self.sqlResult = PolarsTableModel(parent=self)
         self.sqlProfiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
@@ -478,6 +478,8 @@ class Backend(VizMixin):
         from caatmaster.core.project_manager import Dataset
         ds = Dataset(name=self._unique_name(name), dataframe=df, source_dataset_ids=sources, source_operation=op,
                      source_params=params, source_output=output)
+        from caatmaster.core.dataset_graph import mark_built
+        mark_built(self.project, ds)
         ds.set_pipeline(self._Pipeline(df))
         ds.transformation_pipeline.set_parameters(self.project.parameters)
         self.project.add_dataset(ds)
@@ -513,7 +515,14 @@ class Backend(VizMixin):
     def deleteDataset(self, ds_id: str):
         if self.project and ds_id in self.project.datasets:
             name = self.project.datasets[ds_id].name
+            kids = [d for d in self.project.list_datasets() if ds_id in (d.source_dataset_ids or [])]
+            for k in kids:
+                if k.recipe_kind() == "derived":
+                    k.set_recipe_kind("snapshot")
             self.project.remove_dataset(ds_id)
+            if kids:
+                self.toast.emit(f"{len(kids)} dataset{'s' if len(kids) != 1 else ''} made from {name} "
+                                f"{'are' if len(kids) != 1 else 'is'} now kept as {'snapshots' if len(kids) != 1 else 'a snapshot'}", "info")
             if self.dataset and self.dataset.id == ds_id:
                 rest = self.project.list_datasets()
                 self.dataset = rest[0] if rest else None
@@ -523,17 +532,81 @@ class Backend(VizMixin):
 
     @Slot()
     def refreshFromSource(self):
-        if self.dataset and self.dataset.can_refresh():
-            try:
-                self.dataset.refresh_from_source()
-                self._refresh(self._highlight)
-                self.toast.emit(f"Re-read {Path(self.dataset.source_file_path).name} and replayed "
-                                f"{len(self.pipeline.steps)} steps", "success")
-            except Exception as e:
-                self.toast.emit(f"Refresh failed: {e}", "error")
-                self.datasetChanged.emit()
-        else:
+        """Input: re-read its file. Derived: rebuild it from its parents.
+        Either way everything made from it is rebuilt too, all or nothing."""
+        if not self.dataset:
+            return
+        d = self.dataset
+        if d.recipe_kind() == "input" and not d.can_refresh():
             self.toast.emit("This dataset has no source file to refresh from", "info")
+            return
+        if d.recipe_kind() == "snapshot":
+            self.toast.emit(f"{d.name} is kept as a snapshot. Rebuild it from its parents to refresh it.", "info")
+            return
+        self._run_refresh([d.id], reread=True)
+
+    @Slot()
+    def refreshAll(self):
+        """Re-read every source file and rebuild every derived dataset."""
+        if self.project:
+            self._run_refresh(None, reread=True)
+
+    @Slot()
+    def updateStale(self):
+        """Rebuild every dataset built from an older version of its parents."""
+        from caatmaster.core.dataset_graph import stale_datasets
+        if not self.project:
+            return
+        ids = [d.id for d in stale_datasets(self.project)]
+        if not ids:
+            self.toast.emit("Everything is up to date", "info")
+            return
+        self._run_refresh(ids, reread=False)
+
+    @Slot(str)
+    def rebuildDataset(self, ds_id: str):
+        """Rebuild one derived dataset (and any stale datasets it's made
+        from) from its parents' current output, then everything after it."""
+        from caatmaster.core.dataset_graph import ancestors, stale_datasets
+        if not self.project or ds_id not in self.project.datasets:
+            return
+        stale = {d.id for d in stale_datasets(self.project)}
+        ids = [ds_id] + [a for a in ancestors(self.project, [ds_id]) if a in stale]
+        self._run_refresh(ids, reread=False)
+
+    @Slot(str, bool)
+    def setSnapshot(self, ds_id: str, frozen: bool):
+        if not self.project or ds_id not in self.project.datasets:
+            return
+        d = self.project.datasets[ds_id]
+        if frozen:
+            d.set_recipe_kind("snapshot")
+            self.toast.emit(f"{d.name} is kept as it is: refreshes won't change it", "info")
+        else:
+            d.set_recipe_kind(None)
+            if d.recipe_kind() != "derived":
+                self.toast.emit(f"{d.name} can't be rebuilt: how it was made wasn't recorded", "info")
+                return
+            self.toast.emit(f"{d.name} will be rebuilt from its parents on refresh", "info")
+        self._mark_dirty()
+        self._refresh(self._highlight)
+
+    def _run_refresh(self, ids, reread: bool):
+        from caatmaster.core.dataset_graph import refresh
+        try:
+            self._set_busy("Refreshing…")
+            result = refresh(self.project, ids, reread=reread,
+                             ai_manager=getattr(self.pipeline, "ai_manager", None) if self.pipeline else None)
+        finally:
+            self._set_busy("")
+        if result.ok:
+            self._mark_dirty()
+            self._refresh(self._highlight)
+            self.toast.emit(result.summary(), "success")
+        else:
+            self.datasetChanged.emit()
+            self.toast.emit(result.summary(), "error")
+        return result.ok
 
     def _dataset_tree(self) -> List[Dict[str, Any]]:
         if not self.project:
@@ -545,13 +618,19 @@ class Backend(VizMixin):
             parent = next((s for s in d.source_dataset_ids if s in ids), None)
             children.setdefault(parent, []).append(d)
         out: List[Dict[str, Any]] = []
+        from caatmaster.core.dataset_graph import stale_datasets
+        try:
+            stale = {d.id for d in stale_datasets(self.project)}
+        except Exception:
+            stale = set()
 
         def walk(parent, depth):
             for d in children.get(parent, []):
                 df = d.original_dataframe if d.transformation_pipeline is None else None
                 rows = (df.height if df is not None else self._safe_rows(d))
                 out.append({"id": d.id, "name": d.name, "rows": f"{rows:,}", "derived": depth > 0,
-                            "active": bool(self.dataset and d.id == self.dataset.id), "depth": depth})
+                            "active": bool(self.dataset and d.id == self.dataset.id), "depth": depth,
+                            "kind": d.recipe_kind(), "stale": d.id in stale})
                 walk(d.id, depth + 1)
         walk(None, 0)
         return out
@@ -689,7 +768,75 @@ class Backend(VizMixin):
 
     @Property(bool, notify=datasetChanged)
     def canRefresh(self):
-        return bool(self.dataset and self.dataset.can_refresh())
+        d = self.dataset
+        return bool(d and (d.can_refresh() or d.recipe_kind() == "derived"))
+
+    @Property(str, notify=datasetChanged)
+    def datasetKind(self):
+        return self.dataset.recipe_kind() if self.dataset else ""
+
+    @Property(str, notify=datasetChanged)
+    def staleNote(self):
+        """Why the active dataset is out of date, or ""."""
+        from caatmaster.core.dataset_graph import stale_datasets, parents_of, is_stale
+        d = self.dataset
+        if not d or not self.project:
+            return ""
+        try:
+            stale = {x.id for x in stale_datasets(self.project)}
+        except Exception:
+            return ""
+        if d.id not in stale:
+            return ""
+        memo: Dict[str, str] = {}
+        changed = [p.name for p in parents_of(self.project, d) if p.id in stale or is_stale(self.project, d, memo)]
+        names = ", ".join(dict.fromkeys(changed)) or "its parents"
+        return f"Built from an older version of {names}."
+
+    @Property(int, notify=datasetChanged)
+    def staleCount(self):
+        from caatmaster.core.dataset_graph import stale_datasets
+        try:
+            return len(stale_datasets(self.project)) if self.project else 0
+        except Exception:
+            return 0
+
+    @Property("QVariantMap", notify=datasetChanged)
+    def lineage(self):
+        """Nodes and edges for the lineage view, laid out in columns."""
+        from caatmaster.core.dataset_graph import depth_map, stale_datasets, GraphError
+        from caatmaster.services.report_data import completeness
+        if not self.project:
+            return {"nodes": [], "edges": [], "columns": 0}
+        try:
+            depth = depth_map(self.project)
+            stale = {d.id for d in stale_datasets(self.project)}
+        except GraphError as e:
+            return {"nodes": [], "edges": [], "columns": 0, "error": str(e)}
+        nodes, rows_in_col = [], {}
+        for d in sorted(self.project.list_datasets(), key=lambda x: (depth.get(x.id, 0), x.metadata.get("created_at", ""))):
+            col = depth.get(d.id, 0)
+            row = rows_in_col.get(col, 0)
+            rows_in_col[col] = row + 1
+            kind = d.recipe_kind()
+            if kind == "input":
+                src = (Path(d.source_file_path).name if d.source_file_path else "Created in CaatMaster")
+                when = ((d.import_report or {}).get("read_at") or d.metadata.get("built_at") or d.metadata.get("created_at") or "")
+            else:
+                label = self._registry.get(d.source_operation or "", {}).get("display_name") or \
+                    {"sql_query": "SQL query", "duplicate": "Copy", "ai_agent": "AI assistant"}.get(d.source_operation or "", d.source_operation or "")
+                src = label + (f" · {d.source_output}" if d.source_output else "")
+                when = d.metadata.get("built_at") or d.metadata.get("created_at") or ""
+            steps = len(d.transformation_pipeline.steps) if d.transformation_pipeline else 0
+            nodes.append({"id": d.id, "name": d.name, "kind": kind, "col": col, "row": row,
+                          "rows": f"{self._safe_rows(d):,}", "source": src, "steps": steps,
+                          "when": str(when)[:16].replace("T", " "), "stale": d.id in stale,
+                          "completeness": completeness(d),
+                          "active": bool(self.dataset and d.id == self.dataset.id)})
+        edges = [{"from": p, "to": d.id} for d in self.project.list_datasets()
+                 for p in (d.source_dataset_ids or []) if p in self.project.datasets]
+        return {"nodes": nodes, "edges": edges, "columns": (max(depth.values()) + 1) if depth else 0,
+                "maxRows": max(rows_in_col.values()) if rows_in_col else 0}
 
     @Property(int, notify=datasetChanged)
     def rowCount(self):

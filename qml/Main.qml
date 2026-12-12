@@ -45,6 +45,8 @@ Window {
         else if (key === "new") confirmDiscard(function() { newProject.open() })
         else if (key === "close") confirmDiscard(function() { backend.closeProject(); go("home") })
         else if (key === "undo") backend.undoStep()
+        else if (key === "refreshAll") backend.refreshAll()
+        else if (key === "updateStale") backend.updateStale()
         else if (key === "quit") win.close()
     }
 
@@ -107,6 +109,7 @@ Window {
         items: [
             { key: "home", label: "Home", icon: "home" },
             { key: "data", label: "Data", icon: "database" },
+            { key: "lineage", label: "Lineage", icon: "lineage", badge: backend.staleCount ? String(backend.staleCount) : "" },
             { key: "sql", label: "SQL", icon: "code" },
             { key: "tests", label: "Tests", icon: "check" },
             { key: "findings", label: "Findings", icon: "flag", badge: backend.findings.length ? String(backend.findings.length) : "" },
@@ -150,6 +153,8 @@ Window {
                 prompt.onAcceptedFn = function() { backend.deleteDataset(id) }; prompt.open() }
         }
         SqlScreen { anchors.fill: parent; visible: win.screen === "sql" }
+        LineageScreen { anchors.fill: parent; visible: win.screen === "lineage"
+                        onOpenDataset: function(id) { backend.selectDataset(id); go("workspace") } }
         GalleryScreen { anchors.fill: parent; visible: win.screen === "gallery" }
         TestsScreen { anchors.fill: parent; visible: win.screen === "tests"
                       onRunTest: function(op) { win.openOperation(op, {}) }

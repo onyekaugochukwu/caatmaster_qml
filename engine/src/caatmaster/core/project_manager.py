@@ -74,10 +74,22 @@ class Dataset:
         if self._recipe_kind:
             return self._recipe_kind
         if self.source_operation:
-            if self.source_params is not None and self.source_operation not in self.NON_REPRODUCIBLE_OPERATIONS:
+            if self.source_params is not None and not self._non_reproducible(self.source_operation):
                 return "derived"
             return "snapshot"
         return "input"
+
+    @classmethod
+    def _non_reproducible(cls, op: str) -> bool:
+        """AI operations call a language model: re-running one would give a
+        different answer (and cost money), so their results stay snapshots."""
+        if op in cls.NON_REPRODUCIBLE_OPERATIONS:
+            return True
+        try:
+            from .operation_registry import OPERATION_REGISTRY
+            return OPERATION_REGISTRY.get(op, {}).get("category") == "ai"
+        except Exception:
+            return False
 
     def set_recipe_kind(self, kind: Optional[str]):
         if kind not in (None, "input", "derived", "snapshot"):

@@ -13,6 +13,9 @@ T.Popup {
     T.Overlay.modal: Rectangle { color: theme.t.scrim }
     property var actions: [
         { kind: "action", key: "import", label: "Import data…", icon: "upload", hint: "Ctrl I", group: "Commands" },
+        { kind: "action", key: "refreshAll", label: "Refresh everything (re-read sources, rebuild datasets)", icon: "refresh", group: "Commands" },
+        { kind: "action", key: "updateStale", label: "Update out-of-date datasets", icon: "refresh", group: "Commands" },
+        { kind: "screen", key: "lineage", label: "Lineage", icon: "lineage", group: "Go to" },
         { kind: "action", key: "save", label: "Save project", icon: "save", hint: "Ctrl S", group: "Commands" },
         { kind: "action", key: "saveAs", label: "Save project as…", icon: "save", group: "Commands" },
         { kind: "action", key: "open", label: "Open project…", icon: "folder-open", hint: "Ctrl O", group: "Commands" },

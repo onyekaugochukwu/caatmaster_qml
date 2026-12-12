@@ -182,17 +182,23 @@ class OpsMixin(QObject):
             if op_id in MULTI_DATASET_OPS or as_new_dataset:
                 out, extra = self._run(op_id, params, self._frame)
                 src = [self.dataset.id]
-                if params.get("right_dataset"):
-                    r = self._dataset_by_name(params["right_dataset"])
+                refs = {}
+                for nm in ([params["right_dataset"]] if params.get("right_dataset") else []) + list(params.get("source_datasets") or []):
+                    r = self._dataset_by_name(nm)
                     if r:
-                        src.append(r.id)
+                        refs[nm] = r.id
+                        if r.id not in src:
+                            src.append(r.id)
                 if extra:
                     for n, df in extra:
                         self.add_derived_dataset(f"{self.dataset.name}_{n}", df, src[:1], op_id, dict(params), str(n))
                     self.toast.emit(f"{label}: created {len(extra)} datasets", "success")
                 else:
                     name = new_name.strip() or f"{self.dataset.name}_{op_id.split('_')[0]}"
-                    ds = self.add_derived_dataset(name, out, src, op_id, dict(params))
+                    recipe = dict(params)
+                    if refs:
+                        recipe["__datasets__"] = refs
+                    ds = self.add_derived_dataset(name, out, src, op_id, recipe)
                     self.toast.emit(f"{label}: created {ds.name} · {out.height:,} rows", "success")
             else:
                 self.add_step(op_id, params)

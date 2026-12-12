@@ -317,6 +317,7 @@ def _load_v2_datasets(zf: zipfile.ZipFile, project: Project, label: str) -> None
             rec = json.loads(zf.read(name))
             inputs[rec.get("dataset_id")] = rec
 
+    missing: List[str] = []
     for node in graph.get("datasets", []):
         kind = node.get("kind", "input")
         rec = inputs.get(node["id"]) or {}
@@ -327,9 +328,10 @@ def _load_v2_datasets(zf: zipfile.ZipFile, project: Project, label: str) -> None
         else:
             df = _read_frame(zf, f"cache/{node['id']}.parquet")
         if df is None:
-            raise CaatFormatError(
-                f"'{label}': dataset '{node.get('name')}' has no stored data "
-                f"(recomputing derived datasets from their parents comes with refresh support).")
+            if kind != "derived":
+                raise CaatFormatError(f"'{label}': dataset '{node.get('name')}' has no stored data.")
+            missing.append(node["id"])
+            df = pl.DataFrame()
 
         src = rec.get("source") or {}
         meta = {
@@ -355,6 +357,14 @@ def _load_v2_datasets(zf: zipfile.ZipFile, project: Project, label: str) -> None
             if rejects is not None:
                 ds.rejected_rows = rejects
         project.add_dataset(ds)
+
+    if missing:
+        # Derived datasets saved without their starting data are rebuilt
+        # from their parents, exactly as a refresh would.
+        from .dataset_graph import rebuild_missing
+        result = rebuild_missing(project, missing)
+        if not result.ok:
+            raise CaatFormatError(f"'{label}': couldn't rebuild a dataset from its parents: {result.error}")
 
 
 # ---------------------------------------------------------------- workflows
