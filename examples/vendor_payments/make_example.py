@@ -101,6 +101,8 @@ def build_workflow():
     pay = add_input(p, "Payments", DATA / "payments_2026_11.csv")
     vend = add_input(p, "Vendors", DATA / "vendor_master.csv")
     pay.input_slot, vend.input_slot = "Payments", "Vendors"
+    pay.metadata["file_pattern"] = "payments_2026_*.csv"     # this month's export in a drop folder
+    vend.metadata["file_pattern"] = "vendor_master*.csv"
 
     pp = pay.transformation_pipeline
     pp.add_step("audit_duplicate_detection", coerce("audit_duplicate_detection", {"columns": ["Vendor_ID", "Amount"]}))
@@ -137,6 +139,15 @@ def build_workflow():
     print(out)
 
 
+def write_drop_folder():
+    """data/clean: a drop folder holding one clean month, for --input-dir."""
+    import shutil
+    (DATA / "clean").mkdir(exist_ok=True)
+    for name in ("payments_2026_11.csv", "vendor_master.csv"):
+        shutil.copy(DATA / name, DATA / "clean" / name)
+
+
 if __name__ == "__main__":
     write_data()
+    write_drop_folder()
     build_workflow()

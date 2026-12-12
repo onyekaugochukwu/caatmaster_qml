@@ -41,10 +41,22 @@ a = Analysis(
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "PySide6.QtWidgets.QtWebEngine", "matplotlib.backends.backend_tkagg",
-              "matplotlib.backends.backend_wxagg", "IPython", "pytest", "gui"],
+              "matplotlib.backends.backend_wxagg", "IPython", "pytest", "gui", "xgboost.testing"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="CaatMaster", console=False,
           icon=str(root / "assets" / "caatmaster.ico"), upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, name="CaatMaster", upx=False)
+# The same program as a console command: `caatmaster run ...` for scripts,
+# Task Scheduler and orchestrators. Built as caatmaster-cli.exe, then copied
+# to caatmaster.com: typing `caatmaster` finds the .com before CaatMaster.exe
+# (Windows names aren't case-sensitive), the way devenv.com sits by devenv.exe.
+cli = EXE(pyz, a.scripts, [], exclude_binaries=True, name="caatmaster-cli", console=True,
+          icon=str(root / "assets" / "caatmaster.ico"), upx=False)
+coll = COLLECT(exe, cli, a.binaries, a.datas, name="CaatMaster", upx=False)
+
+import shutil as _shutil
+_dist = Path(DISTPATH) / "CaatMaster"
+if (_dist / "caatmaster-cli.exe").exists():
+    _shutil.copy2(_dist / "caatmaster-cli.exe", _dist / "caatmaster.com")
+    (_dist / "caatmaster-cli.exe").unlink()

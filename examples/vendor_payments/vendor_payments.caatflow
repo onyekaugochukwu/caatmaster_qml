@@ -4,12 +4,12 @@
     "kind": "workflow",
     "engine_version": "0.3.0",
     "app_version": "1.0.0",
-    "project_id": "917972a7-8148-4eab-b960-0586bee4464e",
+    "project_id": "eadf858c-6726-46c2-8045-78c41c51c4bc",
     "author": "example",
-    "saved_at": "2026-12-12T11:22:07"
+    "saved_at": "2026-12-12T11:28:55"
   },
   "project": {
-    "id": "917972a7-8148-4eab-b960-0586bee4464e",
+    "id": "eadf858c-6726-46c2-8045-78c41c51c4bc",
     "name": "Vendor payments, monthly",
     "description": "",
     "client_name": "Example client",
@@ -18,9 +18,9 @@
     "risk_score": 5,
     "objectives": null,
     "metadata": {
-      "created_at": "2026-12-12T11:22:06.507454",
+      "created_at": "2026-12-12T11:28:55.209491",
       "version": "1.0",
-      "last_modified": "2026-12-12T11:22:07.517697",
+      "last_modified": "2026-12-12T11:28:55.609848",
       "author": "",
       "tags": [],
       "workflow": {
@@ -52,11 +52,12 @@
   "inputs": {
     "Payments": {
       "slot": "Payments",
-      "dataset_id": "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
+      "dataset_id": "9befbb34-d066-4399-adbd-401dde63e332",
       "source": {
         "file_name": "payments_2026_11.csv",
         "sheet": null
       },
+      "file_pattern": "payments_2026_*.csv",
       "contract": {
         "columns": [
           {
@@ -97,11 +98,12 @@
     },
     "Vendors": {
       "slot": "Vendors",
-      "dataset_id": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca",
+      "dataset_id": "f6f0d07d-65bb-4d39-bdb4-92385ab89bd2",
       "source": {
         "file_name": "vendor_master.csv",
         "sheet": null
       },
+      "file_pattern": "vendor_master*.csv",
       "contract": {
         "columns": [
           {
@@ -129,7 +131,7 @@
   "graph": {
     "datasets": [
       {
-        "id": "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
+        "id": "9befbb34-d066-4399-adbd-401dde63e332",
         "name": "Payments",
         "kind": "input",
         "input_slot": "Payments",
@@ -151,10 +153,10 @@
               },
               "step_number": 1,
               "created_columns": [
-                "duplicate_group_id",
-                "is_duplicate"
+                "is_duplicate",
+                "duplicate_group_id"
               ],
-              "timestamp": "2026-12-12T11:22:06.573158",
+              "timestamp": "2026-12-12T11:28:55.269906",
               "enabled": true
             },
             {
@@ -166,12 +168,12 @@
               "created_columns": [
                 "over_approval_limit_flag"
               ],
-              "timestamp": "2026-12-12T11:22:06.587869",
+              "timestamp": "2026-12-12T11:28:55.271023",
               "enabled": true
             }
           ],
           "column_tracking": {
-            "duplicate_group_id": {
+            "is_duplicate": {
               "created_by_step": 1,
               "operation": "audit_duplicate_detection",
               "params": {
@@ -183,7 +185,7 @@
                 "flag_column": "is_duplicate"
               }
             },
-            "is_duplicate": {
+            "duplicate_group_id": {
               "created_by_step": 1,
               "operation": "audit_duplicate_detection",
               "params": {
@@ -205,7 +207,7 @@
           }
         },
         "metadata": {
-          "created_at": "2026-12-12T11:22:06.560738",
+          "created_at": "2026-12-12T11:28:55.255191",
           "version": "1.0",
           "row_count": 400,
           "column_count": 6,
@@ -216,11 +218,12 @@
             "Amount",
             "Bank_Account",
             "Memo"
-          ]
+          ],
+          "file_pattern": "payments_2026_*.csv"
         }
       },
       {
-        "id": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca",
+        "id": "f6f0d07d-65bb-4d39-bdb4-92385ab89bd2",
         "name": "Vendors",
         "kind": "input",
         "input_slot": "Vendors",
@@ -233,7 +236,7 @@
           "column_tracking": {}
         },
         "metadata": {
-          "created_at": "2026-12-12T11:22:06.572006",
+          "created_at": "2026-12-12T11:28:55.269097",
           "version": "1.0",
           "row_count": 12,
           "column_count": 3,
@@ -241,17 +244,18 @@
             "Vendor_ID",
             "Vendor_Name",
             "Master_Bank_Account"
-          ]
+          ],
+          "file_pattern": "vendor_master*.csv"
         }
       },
       {
-        "id": "84058501-e3fe-46f6-ba3e-ab63431b8cf6",
+        "id": "cb93855a-b1e2-4e2e-8fba-6abee89320a3",
         "name": "Payments with vendor",
         "kind": "derived",
         "input_slot": null,
         "parents": [
-          "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
-          "e9cf82f0-8366-4254-a9e5-faadaf0d70ca"
+          "9befbb34-d066-4399-adbd-401dde63e332",
+          "f6f0d07d-65bb-4d39-bdb4-92385ab89bd2"
         ],
         "operation": "join_datasets",
         "params": {
@@ -261,7 +265,7 @@
           "join_type": "left",
           "suffix": "_right",
           "__datasets__": {
-            "Vendors": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca"
+            "Vendors": "f6f0d07d-65bb-4d39-bdb4-92385ab89bd2"
           }
         },
         "output": null,
@@ -276,7 +280,7 @@
               "created_columns": [
                 "bank_account_mismatch_flag"
               ],
-              "timestamp": "2026-12-12T11:22:07.475560",
+              "timestamp": "2026-12-12T11:28:55.582437",
               "enabled": true
             }
           ],
@@ -291,7 +295,7 @@
           }
         },
         "metadata": {
-          "created_at": "2026-12-12T11:22:07.475409",
+          "created_at": "2026-12-12T11:28:55.582261",
           "version": "1.0",
           "row_count": 400,
           "column_count": 11,
@@ -309,19 +313,19 @@
             "Master_Bank_Account"
           ],
           "built_from": {
-            "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d": "cda0acc194cdc8bc",
-            "e9cf82f0-8366-4254-a9e5-faadaf0d70ca": "2e8b8afb81c0da8a"
+            "9befbb34-d066-4399-adbd-401dde63e332": "cda0acc194cdc8bc",
+            "f6f0d07d-65bb-4d39-bdb4-92385ab89bd2": "2e8b8afb81c0da8a"
           },
-          "built_at": "2026-12-12T11:22:07"
+          "built_at": "2026-12-12T11:28:55"
         }
       },
       {
-        "id": "14b3e6a7-4e6f-4d4c-85b5-80705c85f321",
+        "id": "fb4681f1-05e6-439e-ad47-21f7ae32bc85",
         "name": "Totals by vendor",
         "kind": "derived",
         "input_slot": null,
         "parents": [
-          "84058501-e3fe-46f6-ba3e-ab63431b8cf6"
+          "cb93855a-b1e2-4e2e-8fba-6abee89320a3"
         ],
         "operation": "group_summary",
         "params": {
@@ -340,7 +344,7 @@
           "column_tracking": {}
         },
         "metadata": {
-          "created_at": "2026-12-12T11:22:07.517670",
+          "created_at": "2026-12-12T11:28:55.609818",
           "version": "1.0",
           "row_count": 12,
           "column_count": 3,
@@ -350,9 +354,9 @@
             "Amount_count"
           ],
           "built_from": {
-            "84058501-e3fe-46f6-ba3e-ab63431b8cf6": "818e43f2019d10c3"
+            "cb93855a-b1e2-4e2e-8fba-6abee89320a3": "08a881715c175220"
           },
-          "built_at": "2026-12-12T11:22:07"
+          "built_at": "2026-12-12T11:28:55"
         }
       }
     ]

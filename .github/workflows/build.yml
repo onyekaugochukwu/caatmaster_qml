@@ -69,6 +69,18 @@ jobs:
           $p = Start-Process -FilePath dist/CaatMaster/CaatMaster.exe -ArgumentList "--screen","workspace","--sample","--shot","$PWD/shots-ci/frozen.png" -PassThru -Wait
           if (-not (Test-Path shots-ci/frozen.png)) { throw "packaged app did not render (exit $($p.ExitCode))" }
 
+      - name: Packaged caatmaster command runs workflows (exit 0 / 1 / 2)
+        shell: pwsh
+        run: |
+          $cli = "dist/CaatMaster/caatmaster.com"
+          & $cli version; if ($LASTEXITCODE -ne 0) { throw "version failed" }
+          $wf = "examples/vendor_payments/vendor_payments.caatflow"; $d = "examples/vendor_payments/data"
+          foreach ($case in @(@("11", 0), @("12", 1), @("12_bad_export", 2))) {
+            & $cli run $wf --input "Payments=$d/payments_2026_$($case[0]).csv" --input "Vendors=$d/vendor_master.csv" --out "runs-ci/$($case[0])" --quiet
+            if ($LASTEXITCODE -ne $case[1]) { throw "month $($case[0]): exit $LASTEXITCODE, expected $($case[1])" }
+            if (-not (Test-Path "runs-ci/$($case[0])/run.json")) { throw "no run.json for $($case[0])" }
+          }
+
       - name: Build installer (Inno Setup)
         shell: pwsh
         run: |
@@ -89,9 +101,15 @@ jobs:
           Start-Process $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           $app = "$env:LOCALAPPDATA\Programs\CaatMaster"
           if (-not (Test-Path "$app\CaatMaster.exe")) { throw "app not installed" }
+          if (-not (Test-Path "$app\caatmaster.com")) { throw "caatmaster command not installed" }
+          $userPath = (Get-ItemProperty HKCU:\Environment).Path
+          if ($userPath -notlike "*$app*") { throw "install did not add the caatmaster command to PATH" }
+          & "$app\caatmaster.com" run examples/vendor_payments/vendor_payments.caatflow --input-dir examples/vendor_payments/data/clean --out runs-ci/installed --quiet
+          if ($LASTEXITCODE -ne 0) { throw "installed caatmaster: exit $LASTEXITCODE on the clean month" }
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
           Start-Sleep -Seconds 3
           if (Test-Path "$app\CaatMaster.exe") { throw "uninstall left files behind" }
+          if ((Get-ItemProperty HKCU:\Environment).Path -like "*$app*") { throw "uninstall left the PATH entry behind" }
           Write-Host "install + uninstall OK"
       - name: Publish release
         if: github.ref_type == 'tag'
@@ -175,3 +193,83 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist-engine
+
+  docker:
+    # The engine image for Kestra, Airflow (Kubernetes/Docker operators),
+    # Dagster or cron. Built and tested on every push; published to GitHub
+    # Container Registry when a release is published.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build --build-arg BUILD_COMMIT=${GITHUB_SHA::7} -t caatmaster:ci engine
+      - name: Runs the example workflow in the container (exit 0 / 1 / 2)
+        run: |
+          cp -r examples/vendor_payments /tmp/vp && chmod -R a+rwX /tmp/vp
+          for case in "11 0" "12 1" "12_bad_export 2"; do
+            set -- $case
+            set +e
+            docker run --rm -v /tmp/vp:/work caatmaster:ci run vendor_payments.caatflow \
+              --input Payments=data/payments_2026_$1.csv --input Vendors=data/vendor_master.csv --out out-$1 --quiet
+            code=$?
+            set -e
+            echo "month $1: exit $code"
+            [ "$code" = "$2" ] || { echo "expected $2"; exit 1; }
+            test -f /tmp/vp/out-$1/run.json
+          done
+      - name: Same result as the Python package
+        run: |
+          python -m pip install ./engine
+          set +e; caatmaster run /tmp/vp/vendor_payments.caatflow --input Payments=/tmp/vp/data/payments_2026_12.csv \
+            --input Vendors=/tmp/vp/data/vendor_master.csv --out /tmp/host-12 --quiet; set -e
+          python - <<'PY'
+          import json
+          a = json.load(open("/tmp/vp/out-12/run.json")); b = json.load(open("/tmp/host-12/run.json"))
+          for k in ("findings", "parameters"):
+              assert a[k] == b[k], k
+          assert [d["rows"] for d in a["datasets"]] == [d["rows"] for d in b["datasets"]]
+          assert {s: i["sha256"] for s, i in a["inputs"].items()} == {s: i["sha256"] for s, i in b["inputs"].items()}
+          print("container and Python package agree")
+          PY
+      - name: Publish to GitHub Container Registry
+        if: github.event_name == 'release'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/caatmaster
+          version=${GITHUB_REF_NAME#v}
+          docker tag caatmaster:ci $image:$version && docker tag caatmaster:ci $image:latest
+          docker push $image:$version && docker push $image:latest
+
+  orchestrators:
+    # The Dagster example runs for real (clean month succeeds, broken export
+    # fails the asset); the Airflow and Kestra examples are checked for syntax.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install ./engine dagster pyyaml
+      - name: Dagster example
+        env:
+          CAATMASTER_WORKFLOW: ${{ github.workspace }}/examples/vendor_payments/vendor_payments.caatflow
+          DAGSTER_HOME: /tmp/dagster
+        run: |
+          mkdir -p $DAGSTER_HOME /tmp/clean /tmp/bad
+          cp examples/vendor_payments/data/payments_2026_11.csv examples/vendor_payments/data/vendor_master.csv /tmp/clean/
+          cp examples/vendor_payments/data/payments_2026_12_bad_export.csv examples/vendor_payments/data/vendor_master.csv /tmp/bad/
+          cd examples/orchestrators/dagster
+          CAATMASTER_INPUT_DIR=/tmp/clean CAATMASTER_RUNS=/tmp/runs dagster asset materialize -f caatmaster_assets.py --select vendor_payments_run
+          if CAATMASTER_INPUT_DIR=/tmp/bad CAATMASTER_RUNS=/tmp/runs dagster asset materialize -f caatmaster_assets.py --select vendor_payments_run; then
+            echo "the broken export should have failed the asset"; exit 1
+          fi
+      - name: Airflow and Kestra examples parse
+        run: |
+          python -m py_compile examples/orchestrators/airflow/caatmaster_vendor_payments.py
+          python -c "import yaml; d = yaml.safe_load(open('examples/orchestrators/kestra/caatmaster_vendor_payments.yml')); assert d['tasks'][0]['containerImage'].startswith('ghcr.io/')"

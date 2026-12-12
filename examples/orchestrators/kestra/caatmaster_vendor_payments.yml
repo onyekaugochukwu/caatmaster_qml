@@ -1,0 +1,60 @@
+# Kestra: run the vendor payments workflow in the CaatMaster container.
+#
+# Upload the two month files as inputs (or point them at your storage). The
+# shell task keeps CaatMaster's exit code as an output instead of failing on
+# exit 1, so "findings" can be routed to a reviewer; exit 2 (failed) still
+# fails the task.
+id: caatmaster_vendor_payments
+namespace: audit.finance
+
+inputs:
+  - id: payments
+    type: FILE
+  - id: vendors
+    type: FILE
+  - id: approval_limit
+    type: INT
+    defaults: 25000000
+
+tasks:
+  - id: run
+    type: io.kestra.plugin.scripts.shell.Commands
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+    containerImage: ghcr.io/onyekaugochukwu/caatmaster:latest
+    namespaceFiles:
+      enabled: true                 # vendor_payments.caatflow stored as a namespace file
+    inputFiles:
+      payments.csv: "{{ inputs.payments }}"
+      vendors.csv: "{{ inputs.vendors }}"
+    env:
+      CAATMASTER_PARAM_approval_limit: "{{ inputs.approval_limit }}"
+    outputFiles:
+      - "out/run.json"
+      - "out/report.html"
+      - "out/findings.xlsx"
+    commands:
+      - |
+        set +e
+        caatmaster run vendor_payments.caatflow \
+          --input Payments=payments.csv --input Vendors=vendors.csv --out out
+        code=$?
+        echo "::{\"outputs\":{\"exit_code\":$code}}::"
+        [ "$code" -le 1 ]
+
+  - id: findings_need_review
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ outputs.run.vars.exit_code == 1 }}"
+    then:
+      - id: tell_reviewer
+        type: io.kestra.plugin.core.log.Log
+        message: "Findings over limits: review {{ outputs.run.outputFiles['out/report.html'] }}"
+    else:
+      - id: clean
+        type: io.kestra.plugin.core.log.Log
+        message: "Clean run: every record loaded, no findings over limits."
+
+triggers:
+  - id: monthly
+    type: io.kestra.plugin.core.trigger.Schedule
+    cron: "0 6 3 * *"

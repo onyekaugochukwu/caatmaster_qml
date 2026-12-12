@@ -127,6 +127,9 @@ def _input_record(dataset: Dataset) -> Dict[str, Any]:
             "sheet": dataset.source_sheet_name,
         },
         "fingerprint": fp or None,
+        # For runs given a folder: which file fills this slot (e.g.
+        # "payments_*.csv"; the last match by name is used).
+        "file_pattern": dataset.metadata.get("file_pattern"),
         "contract": getattr(dataset, "contract", None),
         "import_report": getattr(dataset, "import_report", None),
     }

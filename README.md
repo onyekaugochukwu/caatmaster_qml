@@ -50,6 +50,13 @@ Screenshots without a display: `python -m app.main --screen split --theme ledger
 
 Tests: `python -m pytest engine/tests` (engine), `python tests/smoke_ops.py` (previews every operation), `python tests/smoke_flow.py` (import → steps → join → SQL → save → reopen) , `python tests/smoke_wizards.py` (IFRS/IAS/SOX/COSO) and `python tests/smoke_reports.py` (charts and report exports).
 
+## Running without anyone at the keyboard
+
+Workflows run headless with the `caatmaster` command (installed with the app,
+or `pip install` the engine, or the Docker image), from Task Scheduler,
+Airflow, Dagster or Kestra. Exit code 0 clean, 1 findings, 2 failed; every run
+writes `run.json`. See [examples/README.md](examples/README.md).
+
 ## What's here
 
 | Path | What |

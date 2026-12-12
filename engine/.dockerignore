@@ -1,0 +1,6 @@
+tests
+build
+dist
+**/__pycache__
+*.egg-info
+src/caatmaster/_build.py
