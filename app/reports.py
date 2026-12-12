@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import polars as pl
-from services import report_data
-from services.report_data import build, has_report  # noqa: F401
+from caatmaster.services import report_data
+from caatmaster.services.report_data import build, has_report  # noqa: F401
 
 
 def findings(project, active_id: str, active_frame: pl.DataFrame) -> List[Dict[str, Any]]:

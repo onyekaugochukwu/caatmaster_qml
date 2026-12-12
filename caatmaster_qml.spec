@@ -6,7 +6,7 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 root = Path(SPECPATH)
-engine_src = root / "vendor" / "caatmaster_pyside" / "src"
+engine_src = root / "engine" / "src"
 
 hiddenimports = [
     "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtQuickControls2", "PySide6.QtSvg",
@@ -17,7 +17,7 @@ hiddenimports = [
 # The engine imports most modules lazily inside functions: include all of it.
 import sys
 sys.path.insert(0, str(engine_src))
-hiddenimports += collect_submodules("core") + collect_submodules("services") + collect_submodules("utils")
+hiddenimports += collect_submodules("caatmaster")
 hiddenimports += collect_submodules("passlib") + collect_submodules("arelle")
 for pkg in ("openai", "anthropic", "google.generativeai", "huggingface_hub", "sklearn", "statsmodels", "xgboost", "lightgbm"):
     try:
@@ -34,7 +34,7 @@ for pkg in ("cryptography", "xgboost", "lightgbm"):
 
 a = Analysis(
     ["run_caatmaster.py"],
-    pathex=[str(root), str(engine_src), str(engine_src.parent)],
+    pathex=[str(root), str(engine_src)],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

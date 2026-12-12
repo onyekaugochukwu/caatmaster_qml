@@ -5,3 +5,4 @@ dist/
 .venv/
 shots-ci/
 *.spec.bak
+*.egg-info/

@@ -1,4 +1,0 @@
-[submodule "vendor/caatmaster_pyside"]
-	path = vendor/caatmaster_pyside
-	url = https://github.com/onyekaugochukwu/caatmaster_pyside
-	branch = ui-redesign

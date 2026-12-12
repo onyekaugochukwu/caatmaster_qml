@@ -38,7 +38,7 @@ class AiMixin(OpsMixin):
         self._ai_tmp = Path(tempfile.mkdtemp(prefix="caatmaster_ai_"))
         self._aiResult.connect(self._on_ai_result)
         try:
-            from services.ai_service import AgentChat, create_ai_manager
+            from caatmaster.services.ai_service import AgentChat, create_ai_manager
             self.ai_manager = create_ai_manager()
             self.agent_chat = AgentChat(self.ai_manager)
         except Exception as e:  # AI is optional; the rest of the app works without it
@@ -61,7 +61,7 @@ class AiMixin(OpsMixin):
     def aiProviderLabel(self):
         if not self.aiConfigured:
             return "Not connected"
-        from services.ai_service import AIProviderFactory
+        from caatmaster.services.ai_service import AIProviderFactory
         name = self.ai_manager.default_provider
         if name not in self.ai_manager.providers:
             name = next(iter(self.ai_manager.providers))
@@ -70,7 +70,7 @@ class AiMixin(OpsMixin):
 
     @Property("QVariantList", notify=aiChanged)
     def aiProviders(self):
-        from services.ai_service import AIProviderFactory, BaseAIProvider, get_ai_credentials
+        from caatmaster.services.ai_service import AIProviderFactory, BaseAIProvider, get_ai_credentials
         out = []
         for key in AIProviderFactory.list_providers():
             cfg = BaseAIProvider.DEFAULT_CONFIGS.get(key, {})
@@ -90,7 +90,7 @@ class AiMixin(OpsMixin):
 
     @Slot(str, str, str, str, bool)
     def saveAiProvider(self, key: str, api_key: str, model: str, base_url: str, make_default: bool):
-        from services.ai_service import get_ai_credentials, save_ai_credentials
+        from caatmaster.services.ai_service import get_ai_credentials, save_ai_credentials
         try:
             if not api_key:  # keep the stored key when the field was left blank
                 api_key = (get_ai_credentials(key) or {}).get("api_key") or ""
@@ -107,7 +107,7 @@ class AiMixin(OpsMixin):
 
     @Slot(str)
     def removeAiProvider(self, key: str):
-        from services.ai_service import save_ai_credentials
+        from caatmaster.services.ai_service import save_ai_credentials
         if self.ai_manager:
             self.ai_manager.remove_provider(key)
             save_ai_credentials(key, "", None, None)
@@ -151,7 +151,7 @@ class AiMixin(OpsMixin):
         self._ai_busy = True
         self.aiChanged.emit()
 
-        from services.agent_runner import build_context, run_turn
+        from caatmaster.services.agent_runner import build_context, run_turn
         datasets, tables, active_df, active_name = {}, {}, None, ""
         if self.project:
             for d in self.project.list_datasets():

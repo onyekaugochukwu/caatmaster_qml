@@ -2,8 +2,8 @@
 import os, sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("MPLBACKEND", "Agg")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor/caatmaster_pyside/src"), os.path.join(ROOT, "vendor/caatmaster_pyside")]
-from core import app_settings; app_settings.use_json_backend()
+sys.path[:0] = [ROOT, os.path.join(ROOT, "engine/src")]
+from caatmaster.core import app_settings; app_settings.use_json_backend()
 from PySide6.QtGui import QGuiApplication; app = QGuiApplication([])
 from app.backend import Backend
 from app.theme import ThemeBridge

@@ -26,7 +26,7 @@ SCRIPT = [
 
 
 def install(manager):
-    from services.ai_service import AIResponse, BaseAIProvider
+    from caatmaster.services.ai_service import AIResponse, BaseAIProvider
 
     class ScriptedProvider(BaseAIProvider):
         def __init__(self):

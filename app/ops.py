@@ -16,8 +16,8 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from .models import DictListModel, PolarsTableModel, column_profiles
 
-from services import operation_forms as forms
-from services.operation_forms import CATEGORY_LABELS, MULTI_DATASET_OPS  # noqa: F401
+from caatmaster.services import operation_forms as forms
+from caatmaster.services.operation_forms import CATEGORY_LABELS, MULTI_DATASET_OPS  # noqa: F401
 CATEGORY_ICONS = {
     "column": "columns", "text": "text", "math": "hash", "datetime": "calendar", "split": "split",
     "table": "rows", "pivot": "table", "statistics": "chart", "audit": "flag", "financial": "file",

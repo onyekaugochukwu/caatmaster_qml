@@ -58,7 +58,7 @@ class ReportsMixin(AiMixin):
 
     def _build_report(self, title: str, author: str, include: List[str]) -> tuple:
         """Returns (html_with_placeholders, {placeholder: png bytes}) from the engine's report builder."""
-        from services.engagement_report import build_html
+        from caatmaster.services.engagement_report import build_html
         return build_html(self.project, title, author, include, chart_png=self._chart_png,
                           colors=self._colors(), embed_images=False)
 
@@ -105,7 +105,7 @@ class ReportsMixin(AiMixin):
         if not path.lower().endswith(".xlsx"):
             path += ".xlsx"
         try:
-            from services.engagement_report import write_workbook
+            from caatmaster.services.engagement_report import write_workbook
             path = write_workbook(self.project, path)
             self.toast.emit(f"Workbook saved: {Path(path).name}", "success")
         except Exception as ex:
@@ -115,7 +115,7 @@ class ReportsMixin(AiMixin):
     @Property("QVariantList", notify=reportsChanged)
     def mlModels(self):
         try:
-            from services.ml_model_service import MLModelService
+            from caatmaster.services.ml_model_service import MLModelService
             out = []
             for m in MLModelService().get_models():
                 out.append({"id": m.id, "name": getattr(m, "name", ""), "algorithm": getattr(m, "algorithm", ""),
@@ -128,7 +128,7 @@ class ReportsMixin(AiMixin):
     @Slot(int)
     def deleteMlModel(self, mid: int):
         try:
-            from services.ml_model_service import MLModelService
+            from caatmaster.services.ml_model_service import MLModelService
             MLModelService().delete_model(mid)
             self.reportsChanged.emit()
             self.toast.emit("Model deleted", "info")
@@ -138,7 +138,7 @@ class ReportsMixin(AiMixin):
     # ================================================================ settings
     @Property("QVariantMap", notify=settingsChanged)
     def settings(self):
-        from core import app_settings
+        from caatmaster.core import app_settings
         return {"authEnabled": bool(app_settings.get("auth/enabled", False, type_=bool)),
                 "author": str(app_settings.get("report/author", "") or ""),
                 "density": str(app_settings.get("ui/density", "compact") or "compact"),
@@ -146,7 +146,7 @@ class ReportsMixin(AiMixin):
 
     @Slot(str, "QVariant")
     def setSetting(self, key: str, value):
-        from core import app_settings
+        from caatmaster.core import app_settings
         app_settings.set(key, value)
         self.settingsChanged.emit()
 
@@ -173,7 +173,7 @@ class ReportsMixin(AiMixin):
 
     # ================================================================ sign-in
     def _auth(self):
-        from services.auth_service import AuthService
+        from caatmaster.services.auth_service import AuthService
         if not hasattr(self, "_auth_service"):
             self._auth_service = AuthService()
             try:

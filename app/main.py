@@ -16,10 +16,11 @@ ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 
 
 def _add_engine_to_path():
-    src = ROOT / "vendor" / "caatmaster_pyside" / "src"
-    for p in (str(src), str(src.parent)):
-        if p not in sys.path:
-            sys.path.insert(0, p)
+    # Source checkout: the engine package lives in engine/src. Frozen builds
+    # and pip installs already have it importable.
+    src = ROOT / "engine" / "src"
+    if src.is_dir() and str(src) not in sys.path:
+        sys.path.insert(0, str(src))
 
 
 def main(argv=None) -> int:
@@ -39,7 +40,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     _add_engine_to_path()
-    from core import app_settings
+    from caatmaster.core import app_settings
     app_settings.use_json_backend()
 
     from PySide6.QtCore import QUrl, QTimer
@@ -67,7 +68,7 @@ def main(argv=None) -> int:
     from .icons import IconProvider
     from .theme import ThemeBridge
 
-    from core import app_settings as _s
+    from caatmaster.core import app_settings as _s
     theme = ThemeBridge(args.theme if (args.shot or args.theme != "fluent_light") else (_s.get("ui/theme", "") or args.theme))
     backend = Backend(theme.colors)
     theme.changed.connect(backend.refreshHighlighters)
@@ -77,7 +78,7 @@ def main(argv=None) -> int:
             args.screen = "workspace"
     elif not args.shot and not args.sample and args.screen == "home":
         # resume the project that was open last time (as the desktop app does)
-        from core.session_state import get_active_project
+        from caatmaster.core.session_state import get_active_project
         last = get_active_project()
         if last and Path(last).exists():
             backend.openProject(last)

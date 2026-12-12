@@ -2,12 +2,12 @@
 import os, sys, random
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("MPLBACKEND", "Agg")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [ROOT, os.path.join(ROOT, "vendor/caatmaster_pyside/src"), os.path.join(ROOT, "vendor/caatmaster_pyside")]
-from core import app_settings; app_settings.use_json_backend()
+sys.path[:0] = [ROOT, os.path.join(ROOT, "engine/src")]
+from caatmaster.core import app_settings; app_settings.use_json_backend()
 from PySide6.QtGui import QGuiApplication; app = QGuiApplication([])
 import polars as pl
 from app.backend import Backend
-from core.project_manager import Dataset
+from caatmaster.core.project_manager import Dataset
 
 b = Backend(lambda: {}); b.newProject("w", "", "", "")
 random.seed(1); n = 50

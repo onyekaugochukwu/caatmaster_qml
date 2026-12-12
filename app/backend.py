@@ -71,7 +71,7 @@ def sample_vendors(seed: int = 11) -> pl.DataFrame:
 
 def sql_name(name: str) -> str:
     """Dataset name → SQL table name, exactly as the engine registers it."""
-    from services.sql_query_service import sanitize_table_name
+    from caatmaster.services.sql_query_service import sanitize_table_name
     return sanitize_table_name(name)
 
 
@@ -97,8 +97,8 @@ class Backend(VizMixin):
 
     def __init__(self, theme_colors_getter, parent=None):
         super().__init__(parent)
-        from core.data_processor import TransformationPipeline
-        from core.operation_registry import OPERATION_REGISTRY
+        from caatmaster.core.data_processor import TransformationPipeline
+        from caatmaster.core.operation_registry import OPERATION_REGISTRY
 
         self._registry = OPERATION_REGISTRY
         self._Pipeline = TransformationPipeline
@@ -191,7 +191,7 @@ class Backend(VizMixin):
 
     @Property("QVariantList", notify=recentChanged)
     def recentProjects(self):
-        from core.recent_projects import list_recent
+        from caatmaster.core.recent_projects import list_recent
         out = []
         for e in list_recent():
             when = e.get("last_opened", "")
@@ -205,7 +205,7 @@ class Backend(VizMixin):
 
     @Slot(str, str, str, str)
     def newProject(self, name: str, client: str, engagement: str, phase: str):
-        from core.project_manager import Project
+        from caatmaster.core.project_manager import Project
         p = Project(name=name.strip() or "Untitled project", client_name=client.strip() or None,
                     engagement_type=engagement or "financial audit", phase=(phase or "planning").lower())
         self._set_project(p, None)
@@ -215,7 +215,7 @@ class Backend(VizMixin):
 
     @Slot()
     def openSampleProject(self):
-        from core.project_manager import Dataset, Project
+        from caatmaster.core.project_manager import Dataset, Project
         p = Project(name="FY2026 GL Audit", client_name="Acme Foods Plc", phase="fieldwork",
                     engagement_type="financial audit", risk_score=6)
         p.parameters = {"sod_threshold": 1_000_000, "materiality": 25_000_000, "period_end": "2026-12-31"}
@@ -229,10 +229,10 @@ class Backend(VizMixin):
     def openProject(self, path: str):
         path = self._local(path)
         try:
-            from core.caat_format import is_caat_file, load_caat
-            from core.project_manager import ProjectExporter
-            from core.recent_projects import add_recent
-            from core.session_state import set_active_project
+            from caatmaster.core.caat_format import is_caat_file, load_caat
+            from caatmaster.core.project_manager import ProjectExporter
+            from caatmaster.core.recent_projects import add_recent
+            from caatmaster.core.session_state import set_active_project
             self._set_busy("Opening project…")
             if is_caat_file(path):
                 project = load_caat(path)
@@ -265,9 +265,9 @@ class Backend(VizMixin):
         self._save_to(path)
 
     def _save_to(self, path: str) -> bool:
-        from core.caat_format import save_caat
-        from core.recent_projects import add_recent
-        from core.session_state import set_active_project
+        from caatmaster.core.caat_format import save_caat
+        from caatmaster.core.recent_projects import add_recent
+        from caatmaster.core.session_state import set_active_project
         try:
             save_caat(self.project, path, active_dataset_id=self.dataset.id if self.dataset else None)
             self.project_path = path
@@ -284,13 +284,13 @@ class Backend(VizMixin):
 
     @Slot(str)
     def togglePinRecent(self, path: str):
-        from core.recent_projects import toggle_pin
+        from caatmaster.core.recent_projects import toggle_pin
         toggle_pin(path)
         self.recentChanged.emit()
 
     @Slot(str)
     def removeRecent(self, path: str):
-        from core.recent_projects import remove_recent
+        from caatmaster.core.recent_projects import remove_recent
         remove_recent(path)
         self.recentChanged.emit()
 
@@ -332,7 +332,7 @@ class Backend(VizMixin):
         if not path.lower().endswith((".xlsx", ".xls", ".xlsm")):
             return []
         try:
-            from core.data_processor import LegacyDataProcessor
+            from caatmaster.core.data_processor import LegacyDataProcessor
             return LegacyDataProcessor().get_excel_sheets(path)
         except Exception as e:
             self.toast.emit(f"Couldn't read the workbook's sheets: {e}", "error")
@@ -340,8 +340,8 @@ class Backend(VizMixin):
 
     @Slot(str, str, str)
     def importFile(self, path: str, sheet: str, name: str):
-        from core.data_processor import LegacyDataProcessor
-        from core.project_manager import Dataset
+        from caatmaster.core.data_processor import LegacyDataProcessor
+        from caatmaster.core.project_manager import Dataset
         path = self._local(path)
         if not self.project:
             self.newProject("Untitled project", "", "", "")
@@ -373,7 +373,7 @@ class Backend(VizMixin):
 
     def add_derived_dataset(self, name: str, df: pl.DataFrame, sources: List[str], op: str):
         """Used by operations that produce a new dataset (summaries, joins, tests)."""
-        from core.project_manager import Dataset
+        from caatmaster.core.project_manager import Dataset
         ds = Dataset(name=self._unique_name(name), dataframe=df, source_dataset_ids=sources, source_operation=op)
         ds.set_pipeline(self._Pipeline(df))
         ds.transformation_pipeline.set_parameters(self.project.parameters)
@@ -524,7 +524,7 @@ class Backend(VizMixin):
         return items
 
     def describe_step(self, op: str, p: dict) -> str:
-        from services.operation_forms import describe_step
+        from caatmaster.services.operation_forms import describe_step
         return describe_step(op, p)
 
     # ================================================================ properties
@@ -864,7 +864,7 @@ class Backend(VizMixin):
     @Slot(str, str)
     def exportData(self, which: str, path: str):
         """which: 'dataset' (current state of the active dataset) or 'sql' (last query result)."""
-        from services.export_service import ExportService
+        from caatmaster.services.export_service import ExportService
         path = self._local(path)
         df = self.sqlResult.frame if which == "sql" else self._frame
         if not df.width:
@@ -889,7 +889,7 @@ class Backend(VizMixin):
 
     @Slot(str)
     def runSql(self, query: str):
-        from services.sql_query_service import SQLQueryService
+        from caatmaster.services.sql_query_service import SQLQueryService
         svc = SQLQueryService()
         if self.project:
             for d in self.project.list_datasets():

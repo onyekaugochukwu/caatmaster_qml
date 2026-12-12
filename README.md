@@ -22,7 +22,7 @@ under *Artifacts*.
 ## Run from source
 
 ```powershell
-git clone --recurse-submodules https://github.com/onyekaugochukwu/caatmaster_qml
+git clone https://github.com/onyekaugochukwu/caatmaster_qml
 cd caatmaster_qml
 pip install -r requirements.txt
 python -m app.main                       # opens on Home (resumes the last project)
@@ -61,7 +61,7 @@ Tests: `python tests/smoke_ops.py` (previews every operation), `python tests/smo
 | `app/backend.py` | Bridge to the engine: dataset pipeline, split preview/apply, undo, SQL, parameters |
 | `app/icons.py` | Theme-coloured SVG icons via `image://icon/<name>?color=` |
 | `app/sql_highlighter.py` | `QSyntaxHighlighter` attached to the QML editor (keywords, functions, strings, numbers, `{{parameters}}`) |
-| `vendor/caatmaster_pyside` | Engine source (git submodule) |
+| `engine/` | The `caatmaster` engine package (Qt-free): import, steps, tests, reports, `.caat` format. Its own tests: `pytest engine/tests` |
 
 ## Design notes
 

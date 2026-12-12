@@ -47,7 +47,7 @@ class VizMixin(ReportsMixin):
 
     @Property("QVariantList", constant=True)
     def chartTypes(self):
-        from services.ai_service import AGENT_CHART_TYPES
+        from caatmaster.services.ai_service import AGENT_CHART_TYPES
         out = []
         for key, spec in AGENT_CHART_TYPES.items():
             label, desc, icon = CHART_INFO.get(key, (key.title(), "", "chart"))
@@ -84,7 +84,7 @@ class VizMixin(ReportsMixin):
                 "patch.edgecolor": c["surface"]}
 
     def render_chart(self, chart_type: str, params: dict, df: pl.DataFrame, size=(9.0, 5.0), title: str = "") -> bytes:
-        from services.chart_render import render_png
+        from caatmaster.services.chart_render import render_png
         self._register_fonts()
         return render_png(chart_type, params, df, size, title, colors=self._colors())
 

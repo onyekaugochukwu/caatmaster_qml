@@ -1,0 +1,151 @@
+"""Form specs for the operations that the registry marks
+requires_specific_dialog (IFRS/IAS, SOX, COSO). Their parameters are
+structured (column-role mappings, threshold maps, conflict tables), so the
+generic schema can't describe them well; these specs mirror the PySide
+dialogs (gui/dialogs/*_dialog.py) field for field.
+
+kind "roles":   {role: column} mapping, each role a column picker
+kind "numbermap": {key: number} map with labelled fields
+"""
+
+def R(key, label, kind="num", required=True, help=""):
+    return {"key": key, "label": label, "type": kind, "required": required, "help": help}
+
+
+SPECS = {
+    "ifrs9_staging": {
+        "intro": "Stages each exposure under IFRS 9 from days past due (or due/as-of dates) and, if PDs are mapped, a significant increase in credit risk.",
+        "fields": {
+            "mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+                R("dpd", "Days past due", required=False, help="Or map the as-of and due dates below"),
+                R("exposure", "Exposure (EAD)"),
+                R("pd", "Probability of default (0–1)", required=False),
+                R("lgd", "Loss given default (0–1)", required=False),
+                R("payment_date", "Report / as-of date", "date", False),
+                R("due_date", "Due date", "date", False),
+                R("pd_current", "Current PD", required=False, help="With PD at origination: SICR test"),
+                R("pd_origination", "PD at origination", required=False)]},
+            "thresholds": {"kind": "numbermap", "label": "Staging thresholds", "items": [
+                {"key": "stage2_threshold", "label": "Stage 2 from (days past due)", "default": 30},
+                {"key": "stage3_threshold", "label": "Stage 3 from (days past due)", "default": 90},
+                {"key": "sicr_pd_multiplier", "label": "SICR: PD increase multiple", "default": 2.0}]},
+        }},
+    "ifrs9_scenario_ecl": {
+        "intro": "Probability-weighted expected credit loss across scenarios, optionally compared with management's booked ECL.",
+        "fields": {
+            "mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+                R("exposure", "Exposure (EAD)"), R("lgd", "Loss given default (0–1)"),
+                R("pd_base", "Base case PD"), R("pd_upside", "Upside PD", required=False),
+                R("pd_downside", "Downside PD", required=False),
+                R("management_ecl", "Management's booked ECL", required=False)]},
+            "weights": {"kind": "numbermap", "label": "Scenario weights", "items": [
+                {"key": "base", "label": "Base", "default": 0.5}, {"key": "upside", "label": "Upside", "default": 0.25},
+                {"key": "downside", "label": "Downside", "default": 0.25}]},
+        }},
+    "ifrs16_lease_liability": {
+        "intro": "Recomputes each lease liability from payments, remaining periods and the incremental borrowing rate, and flags IBRs outside the benchmark.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("payment", "Periodic payment"), R("periods", "Remaining periods"),
+            R("management_ibr", "Management's IBR (e.g. 0.05)"), R("benchmark_ibr", "Benchmark IBR", required=False),
+            R("initial_direct_costs", "Initial direct costs", required=False),
+            R("lease_incentives", "Lease incentives", required=False)]}}},
+    "ias2_nrv_writedown": {
+        "intro": "Compares carrying cost with net realisable value and computes the write-down IAS 2 requires.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("cost", "Carrying cost"), R("selling_price", "Estimated selling price"),
+            R("costs_to_sell", "Estimated costs to sell", required=False),
+            R("quantity", "Quantity", required=False, help="Multiplies to a total write-down")]}}},
+    "ias21_fx_rate_check": {
+        "intro": "Checks booked foreign-exchange rates against a benchmark rate within a tolerance.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("booked_rate", "Booked FX rate"), R("benchmark_rate", "Benchmark FX rate"),
+            R("local_amount", "Foreign-currency amount", required=False)]}}},
+    "ias37_provision_trend": {
+        "intro": "Flags provisions whose year-on-year movement exceeds the threshold.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("prior_year", "Prior-year balance"), R("current_year", "Current-year balance"),
+            R("settlement_flag", "Settlement / claim flag", "any", False)]}}},
+    "ias12_dta_recoverability": {
+        "intro": "Tests whether deferred tax assets are recoverable from the taxable profit they imply.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("dta_balance", "Deferred tax asset balance"), R("tax_rate", "Tax rate"),
+            R("utilization_years", "Utilisation years remaining")]}}},
+    "coso_risk_heatmap": {
+        "intro": "Maps risk categories to the five COSO components and scores them as a heat map.",
+        "fields": {"category_column": {"kind": "column", "required": True, "label": "Risk category column"},
+                   "risk_score_column": {"kind": "column", "required": True, "label": "Risk score column"},
+                   "mapping": {"kind": "mapping", "label": "Category → COSO component",
+                               "options": ["Control Environment", "Risk Assessment", "Control Activities",
+                                           "Information & Communication", "Monitoring Activities"],
+                               "fromValuesOf": "category_column"}}},
+    "sox_sod_analysis": {
+        "intro": "Finds users who hold conflicting roles (segregation of duties).",
+        "fields": {"user_column": {"kind": "column", "required": True, "label": "User column"},
+                   "action_column": {"kind": "column", "required": True, "label": "Role / action column"},
+                   "conflicts": {"kind": "conflicts", "required": True, "label": "Conflicting role pairs",
+                                 "templates": {
+                                     "Procure to pay": [["Create Vendor", "Pay Vendor"], ["Create PO", "Approve PO"], ["Receive Goods", "Approve Invoice"]],
+                                     "Order to cash": [["Create Customer", "Approve Credit Limit"], ["Create Sales Order", "Edit Price Master"], ["Post Payment", "Issue Credit Memo"]],
+                                     "General ledger": [["Create Journal Entry", "Post Journal Entry"], ["Open Period", "Close Period"]]}}}},
+    "sox_access_review": {
+        "intro": "Flags accounts that are still active for terminated or inactive users.",
+        "fields": {"status_column": {"kind": "column", "required": True, "label": "Employment status column"},
+                   "terminated_values": {"kind": "tags", "default": "Terminated, Inactive, Disabled, Suspended",
+                                         "label": "Status values that mean 'left'"}}},
+}
+
+
+def apply_spec(op_id: str, fields: list) -> list:
+    spec = SPECS.get(op_id)
+    if not spec:
+        return fields
+    for f in fields:
+        over = spec["fields"].get(f["key"])
+        if over:
+            f.update({k: v for k, v in over.items() if k not in ("kind",)})
+            f["kind"] = over["kind"]
+            if "default" in over:
+                f["default"] = over["default"]
+            if over["kind"] == "numbermap":
+                f["default"] = {i["key"]: i["default"] for i in over["items"]}
+    return fields
+
+
+def coerce(kind: str, v):
+    if kind == "roles":
+        return {k: c for k, c in dict(v).items() if c}
+    if kind == "numbermap":
+        return {k: (float(x) if str(x).strip() != "" else None) for k, x in dict(v).items()}
+    if kind == "conflicts":
+        out = []
+        for r in v:
+            roles = [x.strip() for x in (r.get("a", ""), r.get("b", ""), r.get("c", "")) if str(x).strip()]
+            if len(roles) >= 2:
+                out.append({"roles": roles, "severity": r.get("severity") or "High"})
+        return out
+    return v
+
+
+def guess_roles(roles: list, columns: list, kinds: dict) -> dict:
+    """Best-effort initial mapping: a column whose name contains the role's
+    key or label words, of a compatible type."""
+    import re
+    out, used = {}, set()
+    for r in roles:
+        words = [w for w in re.split(r"[^a-z0-9]+", (r["key"] + " " + r["label"]).lower()) if len(w) > 2 and w not in ("the", "column", "optional")]
+        best = None
+        for c in columns:
+            if c in used:
+                continue
+            lc = c.lower()
+            if r["type"] == "num" and kinds.get(c) not in ("num", None):
+                continue
+            if r["type"] == "date" and kinds.get(c) != "date":
+                continue
+            if any(w in lc for w in words):
+                best = c
+                break
+        if best:
+            out[r["key"]] = best
+            used.add(best)
+    return out
