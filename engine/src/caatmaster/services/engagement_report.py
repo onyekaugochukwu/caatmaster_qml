@@ -62,7 +62,7 @@ def project_findings(project, overrides: Optional[Dict[str, pl.DataFrame]] = Non
             except Exception:
                 continue
             yield d.id, d.name, df, (d.transformation_pipeline.steps if d.transformation_pipeline else [])
-    found = report_data.findings(frames())
+    found = report_data.drop_inherited(report_data.findings(frames()), project)
     return report_data.import_findings(project.list_datasets()) + found
 
 

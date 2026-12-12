@@ -21,3 +21,9 @@ def build_commit() -> str:
         return out.stdout.strip() if out.returncode == 0 else ""
     except Exception:
         return ""
+
+
+def run_workflow(workflow, **kwargs):
+    """Run a workflow (.caatflow) headless. See caatmaster.runner.run_workflow."""
+    from .runner import run_workflow as _run
+    return _run(workflow, **kwargs)

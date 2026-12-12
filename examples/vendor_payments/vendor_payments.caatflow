@@ -1,0 +1,379 @@
+{
+  "manifest": {
+    "format_version": 2,
+    "kind": "workflow",
+    "engine_version": "0.3.0",
+    "app_version": "1.0.0",
+    "project_id": "917972a7-8148-4eab-b960-0586bee4464e",
+    "author": "example",
+    "saved_at": "2026-12-12T11:22:07"
+  },
+  "project": {
+    "id": "917972a7-8148-4eab-b960-0586bee4464e",
+    "name": "Vendor payments, monthly",
+    "description": "",
+    "client_name": "Example client",
+    "phase": "fieldwork",
+    "engagement_type": "financial audit",
+    "risk_score": 5,
+    "objectives": null,
+    "metadata": {
+      "created_at": "2026-12-12T11:22:06.507454",
+      "version": "1.0",
+      "last_modified": "2026-12-12T11:22:07.517697",
+      "author": "",
+      "tags": [],
+      "workflow": {
+        "outputs": {
+          "project": true,
+          "report": "html",
+          "workbook": true,
+          "extracts": true,
+          "datasets": [
+            "Totals by vendor"
+          ]
+        },
+        "rules": {
+          "max_findings": {
+            "*": 0,
+            "over_approval_limit_flag": 2
+          }
+        },
+        "ai": {
+          "allowed": false,
+          "max_calls": 0
+        }
+      }
+    },
+    "parameters": {
+      "approval_limit": 25000000
+    }
+  },
+  "inputs": {
+    "Payments": {
+      "slot": "Payments",
+      "dataset_id": "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
+      "source": {
+        "file_name": "payments_2026_11.csv",
+        "sheet": null
+      },
+      "contract": {
+        "columns": [
+          {
+            "name": "Payment_ID",
+            "type": "text",
+            "required": true
+          },
+          {
+            "name": "Vendor_ID",
+            "type": "text",
+            "required": true
+          },
+          {
+            "name": "Paid_On",
+            "type": "date",
+            "format": "%Y-%m-%d"
+          },
+          {
+            "name": "Amount",
+            "type": "number",
+            "required": true
+          },
+          {
+            "name": "Bank_Account",
+            "type": "text"
+          }
+        ],
+        "reject_tolerance": 0
+      },
+      "expected_columns": {
+        "Payment_ID": "String",
+        "Vendor_ID": "String",
+        "Paid_On": "Date",
+        "Amount": "Float64",
+        "Bank_Account": "String",
+        "Memo": "String"
+      }
+    },
+    "Vendors": {
+      "slot": "Vendors",
+      "dataset_id": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca",
+      "source": {
+        "file_name": "vendor_master.csv",
+        "sheet": null
+      },
+      "contract": {
+        "columns": [
+          {
+            "name": "Vendor_ID",
+            "type": "text",
+            "required": true
+          },
+          {
+            "name": "Vendor_Name",
+            "type": "text"
+          },
+          {
+            "name": "Master_Bank_Account",
+            "type": "text"
+          }
+        ]
+      },
+      "expected_columns": {
+        "Vendor_ID": "String",
+        "Vendor_Name": "String",
+        "Master_Bank_Account": "String"
+      }
+    }
+  },
+  "graph": {
+    "datasets": [
+      {
+        "id": "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
+        "name": "Payments",
+        "kind": "input",
+        "input_slot": "Payments",
+        "parents": [],
+        "operation": null,
+        "params": null,
+        "output": null,
+        "pipeline": {
+          "steps": [
+            {
+              "operation_id": "audit_duplicate_detection",
+              "params": {
+                "columns": [
+                  "Vendor_ID",
+                  "Amount"
+                ],
+                "output_column": "duplicate_group_id",
+                "flag_column": "is_duplicate"
+              },
+              "step_number": 1,
+              "created_columns": [
+                "duplicate_group_id",
+                "is_duplicate"
+              ],
+              "timestamp": "2026-12-12T11:22:06.573158",
+              "enabled": true
+            },
+            {
+              "operation_id": "sql_query",
+              "params": {
+                "query": "SELECT *, Amount > {{approval_limit}} AS over_approval_limit_flag FROM df"
+              },
+              "step_number": 2,
+              "created_columns": [
+                "over_approval_limit_flag"
+              ],
+              "timestamp": "2026-12-12T11:22:06.587869",
+              "enabled": true
+            }
+          ],
+          "column_tracking": {
+            "duplicate_group_id": {
+              "created_by_step": 1,
+              "operation": "audit_duplicate_detection",
+              "params": {
+                "columns": [
+                  "Vendor_ID",
+                  "Amount"
+                ],
+                "output_column": "duplicate_group_id",
+                "flag_column": "is_duplicate"
+              }
+            },
+            "is_duplicate": {
+              "created_by_step": 1,
+              "operation": "audit_duplicate_detection",
+              "params": {
+                "columns": [
+                  "Vendor_ID",
+                  "Amount"
+                ],
+                "output_column": "duplicate_group_id",
+                "flag_column": "is_duplicate"
+              }
+            },
+            "over_approval_limit_flag": {
+              "created_by_step": 2,
+              "operation": "sql_query",
+              "params": {
+                "query": "SELECT *, Amount > {{approval_limit}} AS over_approval_limit_flag FROM df"
+              }
+            }
+          }
+        },
+        "metadata": {
+          "created_at": "2026-12-12T11:22:06.560738",
+          "version": "1.0",
+          "row_count": 400,
+          "column_count": 6,
+          "columns": [
+            "Payment_ID",
+            "Vendor_ID",
+            "Paid_On",
+            "Amount",
+            "Bank_Account",
+            "Memo"
+          ]
+        }
+      },
+      {
+        "id": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca",
+        "name": "Vendors",
+        "kind": "input",
+        "input_slot": "Vendors",
+        "parents": [],
+        "operation": null,
+        "params": null,
+        "output": null,
+        "pipeline": {
+          "steps": [],
+          "column_tracking": {}
+        },
+        "metadata": {
+          "created_at": "2026-12-12T11:22:06.572006",
+          "version": "1.0",
+          "row_count": 12,
+          "column_count": 3,
+          "columns": [
+            "Vendor_ID",
+            "Vendor_Name",
+            "Master_Bank_Account"
+          ]
+        }
+      },
+      {
+        "id": "84058501-e3fe-46f6-ba3e-ab63431b8cf6",
+        "name": "Payments with vendor",
+        "kind": "derived",
+        "input_slot": null,
+        "parents": [
+          "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d",
+          "e9cf82f0-8366-4254-a9e5-faadaf0d70ca"
+        ],
+        "operation": "join_datasets",
+        "params": {
+          "right_dataset": "Vendors",
+          "left_key": "Vendor_ID",
+          "right_key": "Vendor_ID",
+          "join_type": "left",
+          "suffix": "_right",
+          "__datasets__": {
+            "Vendors": "e9cf82f0-8366-4254-a9e5-faadaf0d70ca"
+          }
+        },
+        "output": null,
+        "pipeline": {
+          "steps": [
+            {
+              "operation_id": "sql_query",
+              "params": {
+                "query": "SELECT *, (Master_Bank_Account IS NULL OR Bank_Account <> Master_Bank_Account) AS bank_account_mismatch_flag FROM df"
+              },
+              "step_number": 1,
+              "created_columns": [
+                "bank_account_mismatch_flag"
+              ],
+              "timestamp": "2026-12-12T11:22:07.475560",
+              "enabled": true
+            }
+          ],
+          "column_tracking": {
+            "bank_account_mismatch_flag": {
+              "created_by_step": 1,
+              "operation": "sql_query",
+              "params": {
+                "query": "SELECT *, (Master_Bank_Account IS NULL OR Bank_Account <> Master_Bank_Account) AS bank_account_mismatch_flag FROM df"
+              }
+            }
+          }
+        },
+        "metadata": {
+          "created_at": "2026-12-12T11:22:07.475409",
+          "version": "1.0",
+          "row_count": 400,
+          "column_count": 11,
+          "columns": [
+            "Payment_ID",
+            "Vendor_ID",
+            "Paid_On",
+            "Amount",
+            "Bank_Account",
+            "Memo",
+            "duplicate_group_id",
+            "is_duplicate",
+            "over_approval_limit_flag",
+            "Vendor_Name",
+            "Master_Bank_Account"
+          ],
+          "built_from": {
+            "3f138d3f-08d1-4bdd-8a88-9d7d608c5e8d": "cda0acc194cdc8bc",
+            "e9cf82f0-8366-4254-a9e5-faadaf0d70ca": "2e8b8afb81c0da8a"
+          },
+          "built_at": "2026-12-12T11:22:07"
+        }
+      },
+      {
+        "id": "14b3e6a7-4e6f-4d4c-85b5-80705c85f321",
+        "name": "Totals by vendor",
+        "kind": "derived",
+        "input_slot": null,
+        "parents": [
+          "84058501-e3fe-46f6-ba3e-ab63431b8cf6"
+        ],
+        "operation": "group_summary",
+        "params": {
+          "group_columns": [
+            "Vendor_Name"
+          ],
+          "value_column": "Amount",
+          "aggregations": [
+            "sum",
+            "count"
+          ]
+        },
+        "output": null,
+        "pipeline": {
+          "steps": [],
+          "column_tracking": {}
+        },
+        "metadata": {
+          "created_at": "2026-12-12T11:22:07.517670",
+          "version": "1.0",
+          "row_count": 12,
+          "column_count": 3,
+          "columns": [
+            "Vendor_Name",
+            "Amount_sum",
+            "Amount_count"
+          ],
+          "built_from": {
+            "84058501-e3fe-46f6-ba3e-ab63431b8cf6": "818e43f2019d10c3"
+          },
+          "built_at": "2026-12-12T11:22:07"
+        }
+      }
+    ]
+  },
+  "outputs": {
+    "project": true,
+    "report": "html",
+    "workbook": true,
+    "extracts": true,
+    "datasets": [
+      "Totals by vendor"
+    ]
+  },
+  "rules": {
+    "max_findings": {
+      "*": 0,
+      "over_approval_limit_flag": 2
+    }
+  },
+  "ai": {
+    "allowed": false,
+    "max_calls": 0
+  }
+}

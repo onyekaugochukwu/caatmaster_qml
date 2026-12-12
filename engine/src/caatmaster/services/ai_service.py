@@ -1423,7 +1423,7 @@ class DatasetInterpreter:
         total_rows = len(df)
         total_cells = total_rows * len(df.columns) if total_rows else 0
 
-        duplicate_count = (total_rows - df.unique().height) if total_rows else 0
+        duplicate_count = (total_rows - df.unique(maintain_order=True).height) if total_rows else 0
 
         column_stats = []
         total_nulls = 0
@@ -1980,7 +1980,7 @@ def validate_operation_params(operation_id: str, params: Dict[str, Any], df: pl.
                     # silently filters to zero matching rows instead of
                     # being caught here.
                     if op == "==" and item_col and not df[item_col].dtype.is_numeric():
-                        distinct_vals = [str(v) for v in df[item_col].drop_nulls().unique().to_list()]
+                        distinct_vals = [str(v) for v in df[item_col].drop_nulls().unique(maintain_order=True).to_list()]
                         if str(item.get("value")) not in distinct_vals:
                             sample = ", ".join(distinct_vals[:8])
                             return False, (

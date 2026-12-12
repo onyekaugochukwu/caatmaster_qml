@@ -46,8 +46,8 @@ class SoxService:
         # Get unique actions per user
         user_actions = (
             df.lazy()
-            .group_by(user_col)
-            .agg(pl.col(action_col).unique().alias("actions_set"))
+            .group_by(user_col, maintain_order=True)
+            .agg(pl.col(action_col).unique(maintain_order=True).alias("actions_set"))
             .collect()
         )
 

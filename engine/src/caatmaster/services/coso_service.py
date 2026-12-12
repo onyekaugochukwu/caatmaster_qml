@@ -63,7 +63,7 @@ class CosoService:
 
         summary = (
             working_df.lazy()
-            .group_by("coso_component")
+            .group_by("coso_component", maintain_order=True)
             .agg([
                 pl.len().alias("issue_count"),
                 (pl.col("severity") == "high").sum().alias("high_count"),
@@ -120,7 +120,7 @@ class CosoService:
         # Calculate Mean Risk, Max Risk, Count of Issues
         summary = (
             working_df.lazy()
-            .group_by("coso_component")
+            .group_by("coso_component", maintain_order=True)
             .agg([
                 pl.col(risk_score_col).mean().alias("avg_risk_score"),
                 pl.col(risk_score_col).max().alias("max_risk_score"),

@@ -405,7 +405,7 @@ def parse_xbrl_file(file_path: str) -> XBRLParseResult:
         "entity_identifier": pl.Utf8,
     })
 
-    periods = sorted(facts_df["period"].unique().to_list()) if facts_df.height else []
+    periods = sorted(facts_df["period"].unique(maintain_order=True).to_list()) if facts_df.height else []
     entity_identifier = next(iter(entity_identifiers)) if len(entity_identifiers) == 1 else None
     if len(entity_identifiers) > 1:
         warnings.append(

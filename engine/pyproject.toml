@@ -50,6 +50,9 @@ xbrl = ["arelle-release>=2.44.0"]
 all = ["caatmaster[ai,ml,xbrl]"]
 test = ["pytest>=7.4.0"]
 
+[project.scripts]
+caatmaster = "caatmaster.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/onyekaugochukwu/caatmaster_qml"
 

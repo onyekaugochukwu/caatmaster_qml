@@ -142,6 +142,29 @@ def import_finding_rows(dataset, column: str) -> Optional[pl.DataFrame]:
     return None
 
 
+def drop_inherited(found: List[Dict[str, Any]], project) -> List[Dict[str, Any]]:
+    """A flag a derived dataset carries over from a parent (through a join,
+    a copy, a filter) is the parent's finding, not a new one: keep it once,
+    where it was raised. A flag the dataset's own steps create stays."""
+    out = []
+    for f in found:
+        d = project.datasets.get(f["datasetId"]) if project is not None else None
+        if d is not None and not f.get("kind") and f.get("step", 0) == 0 and d.source_dataset_ids:
+            parents = [project.datasets[p] for p in d.source_dataset_ids if p in project.datasets]
+            inherited = False
+            for p in parents:
+                try:
+                    if f["column"] in p.get_current_dataframe().columns:
+                        inherited = True
+                        break
+                except Exception:
+                    continue
+            if inherited:
+                continue
+        out.append(f)
+    return out
+
+
 def findings(datasets: Iterable[Tuple[str, str, pl.DataFrame, list]]) -> List[Dict[str, Any]]:
     """datasets: (id, name, current frame, pipeline steps). Every flag column
     with flagged rows, largest first, with the step that created it."""

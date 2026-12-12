@@ -382,11 +382,17 @@ def workflow_document(project: Project, author: Optional[str] = None) -> Dict[st
             rec.pop("import_report", None)
             rec["source"] = {"file_name": rec["source"]["file_name"], "sheet": rec["source"]["sheet"]}
             inputs[ds.input_slot] = rec
+    settings = project.metadata.get("workflow") or {}
     return {
         "manifest": _manifest(project, "workflow", author),
         "project": _project_meta(project),
         "inputs": inputs,
         "graph": {"datasets": [_graph_node(ds) for ds in project.list_datasets()]},
+        # What a run writes, when it counts as having findings, and whether
+        # it may call an AI model. Defaults are the strict ones.
+        "outputs": settings.get("outputs") or {"project": True, "report": "html", "workbook": True, "extracts": True},
+        "rules": settings.get("rules") or {"max_findings": {"*": 0}},
+        "ai": settings.get("ai") or {"allowed": False, "max_calls": 0},
     }
 
 

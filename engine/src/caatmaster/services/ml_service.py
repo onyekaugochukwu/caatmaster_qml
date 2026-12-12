@@ -177,7 +177,7 @@ class MLService:
             return group.with_columns(pl.lit(risk_score).alias(output_column))
 
         # Group by column and calculate risk for each group
-        result_df = df.group_by(group_column).map_groups(
+        result_df = df.group_by(group_column, maintain_order=True).map_groups(
             calculate_group_risk
         )
 

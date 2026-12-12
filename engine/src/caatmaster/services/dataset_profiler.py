@@ -18,7 +18,7 @@ def profile_dataset(df: pl.DataFrame, max_columns: int = 50) -> Dict[str, Any]:
     n_cols = len(df.columns)
     columns = df.columns[:max_columns]
 
-    duplicate_rows = (n_rows - df.unique().height) if n_rows > 0 else 0
+    duplicate_rows = (n_rows - df.unique(maintain_order=True).height) if n_rows > 0 else 0
 
     column_profiles = []
     numeric_cols = []

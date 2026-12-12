@@ -306,7 +306,7 @@ class RefreshResult:
 
 
 def refresh(project: Project, ids: Optional[Iterable[str]] = None, *, reread: bool = True,
-            include_descendants: bool = True, ai_manager=None,
+            include_descendants: bool = True, ai_manager=None, replay_inputs: bool = False,
             on_progress: Optional[Callable[[str], None]] = None) -> RefreshResult:
     """Rebuild datasets in dependency order, all or nothing.
 
@@ -352,7 +352,15 @@ def refresh(project: Project, ids: Optional[Iterable[str]] = None, *, reread: bo
                 continue
             if kind == "input":
                 if not (reread and ds.id in start and ds.can_refresh()):
-                    items.append(RefreshItem(ds.id, ds.name, kind, "kept", before, before))
+                    if not (replay_inputs and ds.id in start):
+                        items.append(RefreshItem(ds.id, ds.name, kind, "kept", before, before))
+                        continue
+                    # Keep the data, but replay its steps (naming any that fail).
+                    pipe0 = ds.transformation_pipeline
+                    base = pipe0.original_df if pipe0 is not None else ds.original_dataframe
+                    pipe, out = replay_steps(ds, base, project.parameters or {})
+                    staged_base[ds.id], staged_pipe[ds.id], staged_out[ds.id] = base, pipe, out
+                    items.append(RefreshItem(ds.id, ds.name, kind, "replayed", before, out.height))
                     continue
                 if on_progress:
                     on_progress(f"Reading {ds.name}…")

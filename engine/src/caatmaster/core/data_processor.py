@@ -1258,7 +1258,7 @@ class DataProcessor:
 
             if long.height == 0:
                 continue
-            per_statement_periods[stmt_type] = set(long["period"].unique().to_list())
+            per_statement_periods[stmt_type] = set(long["period"].unique(maintain_order=True).to_list())
             long_frames.append(long)
 
         if not long_frames:
@@ -1291,7 +1291,7 @@ class DataProcessor:
         base_df = combined.pivot(index="period", on="__concept", values="__val", aggregate_function="sum")
 
         report = {
-            "periods": sorted(base_df["period"].unique().to_list()),
+            "periods": sorted(base_df["period"].unique(maintain_order=True).to_list()),
             "warnings": warnings,
         }
         return base_df, report
@@ -2802,7 +2802,7 @@ class DataProcessor:
         if 'count' in requested:
             agg_exprs.append(pl.col(target_column).count().alias(f"{target_column}_count"))
 
-        group_stats = df.group_by(group_column).agg(agg_exprs) if agg_exprs else df.select(group_column).unique()
+        group_stats = df.group_by(group_column, maintain_order=True).agg(agg_exprs) if agg_exprs else df.select(group_column).unique(maintain_order=True)
         result_df = df.join(group_stats, on=group_column, how="left")
 
         if 'zscore' in requested:
@@ -3510,7 +3510,7 @@ class DataProcessor:
             raise ValueError(f"Column '{column}' not found in dataframe")
 
         # Get unique values and sort them
-        unique_values = df[column].unique().to_list()
+        unique_values = df[column].unique(maintain_order=True).to_list()
         unique_values.sort()
 
         result = []
@@ -3536,7 +3536,7 @@ class DataProcessor:
             if agg in agg_map:
                 aggs.append(agg_map[agg](value_column).alias(f"{value_column}_{agg}"))
 
-        return df.group_by(group_columns).agg(*aggs)
+        return df.group_by(group_columns, maintain_order=True).agg(*aggs)
 
     def stratification(self, df: pl.DataFrame, column: str, strata: List[float], value_column: str = None, include_counts: bool = True) -> pl.DataFrame:
         """Create stratified summary by value ranges"""
@@ -3560,12 +3560,12 @@ class DataProcessor:
             agg_map = {"sum": pl.sum, "mean": pl.mean, "count": pl.count, "min": pl.min, "max": pl.max}
             aggs = [agg_map["sum"](value_column).alias(f"{value_column}_sum") for _ in [1]] if "sum" in agg_map else []
 
-            return result.group_by("_stratum").agg(
+            return result.group_by("_stratum", maintain_order=True).agg(
                 pl.col(value_column).sum().alias(f"{value_column}_sum"),
                 pl.col(value_column).mean().alias(f"{value_column}_mean"),
                 pl.col(value_column).count().alias("count")
             )
-        return result.group_by("_stratum").agg(pl.count().alias("count"))
+        return result.group_by("_stratum", maintain_order=True).agg(pl.count().alias("count"))
 
     def aging_analysis(self, df: pl.DataFrame, date_column: str, as_of_date: str = None,
                         boundaries: List[float] = None, value_column: str = None,
@@ -3602,7 +3602,7 @@ class DataProcessor:
         if include_counts or not value_column:
             agg.append(pl.len().alias("count"))
 
-        return working.group_by("_age_bucket").agg(agg).sort("_age_bucket")
+        return working.group_by("_age_bucket", maintain_order=True).agg(agg).sort("_age_bucket")
 
     def cross_tabulation(self, df: pl.DataFrame, rows: str, columns: str, values: str = None, agg_function: str = "count", show_percentages: bool = False, percentages_by: str = "total") -> pl.DataFrame:
         """Create cross-tabulation (contingency table)"""
@@ -3634,7 +3634,7 @@ class DataProcessor:
         agg_map = {"sum": pl.sum, "mean": pl.mean, "count": pl.count, "min": pl.min, "max": pl.max}
         aggs = [agg_map.get(a, pl.sum)(value_column).alias(f"{value_column}_{a}") for a in (aggregations or ["sum", "mean"])]
 
-        result = df.group_by(grouper.alias("_period")).agg(*aggs).sort("_period")
+        result = df.group_by(grouper.alias("_period"), maintain_order=True).agg(*aggs).sort("_period")
 
         if include_trendline:
             # Simple linear trend calculation
@@ -3674,7 +3674,7 @@ class DataProcessor:
         elif method == "stratified":
             if stratify_column:
                 # Sample proportionally from each stratum
-                strata = df.group_by(stratify_column).agg(pl.len().alias("count"))
+                strata = df.group_by(stratify_column, maintain_order=True).agg(pl.len().alias("count"))
                 total = strata["count"].sum()
                 samples = []
                 for row in strata.iter_rows(named=True):
@@ -3694,7 +3694,7 @@ class DataProcessor:
         elif method == "cluster":
             # Simple cluster sampling - sample every kth group
             if stratify_column:
-                unique_vals = df[stratify_column].unique().to_list()
+                unique_vals = df[stratify_column].unique(maintain_order=True).to_list()
                 n_clusters = max(1, len(unique_vals) // 4)
                 selected = np.random.choice(unique_vals, size=n_clusters, replace=False) if random_seed is None else unique_vals[:n_clusters]
                 return df.filter(pl.col(stratify_column).is_in(selected))
@@ -5502,7 +5502,7 @@ class LegacyDataProcessor:
             elif agg_func == 'n_unique':
                 agg_exprs.append(pl.col(column).n_unique())
 
-        return df.group_by(group_by).agg(aggregations)
+        return df.group_by(group_by, maintain_order=True).agg(aggregations)
 
     def sort_data(self, df: pl.DataFrame, columns: List[str], descending: List[bool] = None) -> pl.DataFrame:
         """Sort data by columns"""
