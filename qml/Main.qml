@@ -14,7 +14,7 @@ Window {
     color: theme.t.app
     title: backend.hasProject ? backend.projectName + (backend.dirty ? " •" : "") + " – CaatMaster" : "CaatMaster"
 
-    property string screen: ["split", "operation", "palette", "ai", "aisettings", "report"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
+    property string screen: ["split", "operation", "palette", "ai", "aisettings", "report", "import"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
     property bool closing: false
 
     // ------------------------------------------------------------ commands
@@ -217,6 +217,7 @@ Window {
         else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
         else if (initialScreen === "ai") aiPanel.shown = true
         else if (initialScreen === "aisettings") aiSettings.open()
+        else if (initialScreen === "import" && initialFile) importer.startWith(initialFile)
         else if (initialScreen === "report") backend.openStepReport(backend.datasetId, backend.stepCount)
     }
     Timer { running: screenshotMode && initialScreen === "palette"; interval: 300; onTriggered: palette.open() }

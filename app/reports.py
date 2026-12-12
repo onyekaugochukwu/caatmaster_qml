@@ -20,4 +20,4 @@ def findings(project, active_id: str, active_frame: pl.DataFrame) -> List[Dict[s
             except Exception:
                 continue
             yield d.id, d.name, df, (d.transformation_pipeline.steps if d.transformation_pipeline else [])
-    return report_data.findings(frames())
+    return report_data.import_findings(project.list_datasets()) + report_data.findings(frames())

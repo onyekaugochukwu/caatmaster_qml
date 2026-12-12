@@ -92,6 +92,7 @@ class Backend(VizMixin):
     inspectChanged = Signal()
     busyChanged = Signal()
     findingChanged = Signal()
+    importInfoChanged = Signal()
     reportRequested = Signal(int)
     toast = Signal(str, str)  # message, kind
 
@@ -107,12 +108,16 @@ class Backend(VizMixin):
 
         self.grid = PolarsTableModel(parent=self)
         self.profiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
-        self.steps = DictListModel(["n", "title", "detail", "latest", "on", "op", "isSource"], self)
+        self.steps = DictListModel(["n", "title", "detail", "latest", "on", "op", "isSource", "rows", "rowNote", "rowLevel"], self)
         self.datasets = DictListModel(["id", "name", "rows", "derived", "active", "depth"], self)
         self.preview = DictListModel(["before", "parts", "after1", "after2", "split"], self)
         self.sqlResult = PolarsTableModel(parent=self)
         self.sqlProfiles = DictListModel(["name", "badge", "kind", "valid", "note", "warn", "isNew"], self)
         self.findingGrid = PolarsTableModel(parent=self)
+        # Inspect-before-load import: the last inspected file and its preview.
+        self.importPreview = PolarsTableModel(parent=self)
+        self._pending_import = None
+        self._import_info: Dict[str, Any] = {}
         self._finding_profiles: List[Dict[str, Any]] = []
 
         self.project = None
@@ -144,7 +149,7 @@ class Backend(VizMixin):
                 ds.set_pipeline(self._Pipeline(ds.original_dataframe))
             if ds.transformation_pipeline is not None:
                 ds.transformation_pipeline.set_parameters(project.parameters)
-        active = project.metadata.get("last_active_dataset_id")
+        active = getattr(project, "last_active_dataset_id", None) or project.metadata.get("last_active_dataset_id")
         first = project.get_dataset(active) if active else None
         if first is None and project.datasets:
             first = project.list_datasets()[0]
@@ -340,31 +345,122 @@ class Backend(VizMixin):
 
     @Slot(str, str, str)
     def importFile(self, path: str, sheet: str, name: str):
-        from caatmaster.core.data_processor import LegacyDataProcessor
-        from caatmaster.core.project_manager import Dataset
+        """Inspect and import in one go: loads only if every record loads."""
+        info = self.inspectImport(path, sheet, "", "", "auto")
+        if info.get("error"):
+            self.toast.emit(f"Import failed: {info['error']}", "error")
+            return
+        self.importInspected(name, False)
+
+    @Slot(str, str, str, str, str, result="QVariantMap")
+    def inspectImport(self, path: str, sheet: str, encoding: str, delimiter: str, header: str):
+        """Read a file with full accounting without adding it to the project.
+        header: "auto" | "yes" | "no". Fills importInfo and importPreviewModel."""
+        from caatmaster.core.safe_import import safe_read, SafeImportError, DELIMITER_NAMES
         path = self._local(path)
-        if not self.project:
-            self.newProject("Untitled project", "", "", "")
+        opts: Dict[str, Any] = {}
+        if encoding:
+            opts["encoding"] = encoding
+        if delimiter:
+            opts["delimiter"] = {"comma": ",", "tab": "\t", "semicolon": ";", "pipe": "|"}.get(delimiter, delimiter)
+        if header in ("yes", "no"):
+            opts["has_header"] = header == "yes"
+        ext = Path(path).suffix.lower()
+        if ext not in (".csv", ".tsv", ".txt", ".dat"):
+            opts = {}
+        self._pending_import = None
         try:
-            self._set_busy(f"Reading {Path(path).name}…")
-            df = LegacyDataProcessor().read_file(path, sheet or None)
-            base = name.strip() or (Path(path).stem + (f"_{sheet}" if sheet else ""))
-            ds = Dataset(name=self._unique_name(base), dataframe=df,
-                         source_file_path=path, source_sheet_name=sheet or None)
-            from caatmaster.core.project_manager import file_fingerprint
-            ds.fingerprint = file_fingerprint(path, df, sheet or None)
-            ds.set_pipeline(self._Pipeline(df))
-            ds.transformation_pipeline.set_parameters(self.project.parameters)
-            self.project.add_dataset(ds)
-            self.dataset = ds
-            self._attach_ai()
-            self._mark_dirty()
-            self._refresh()
-            self.toast.emit(f"Imported {ds.name} · {df.height:,} rows × {df.width} columns", "success")
+            self._set_busy(f"Checking {Path(path).name}…")
+            result = safe_read(path, sheet or None, **opts)
+        except SafeImportError as e:
+            result = e.result
+            info = {"error": str(e), "path": path, "sheet": sheet}
+            if result is None:
+                self._import_info = info
+                self.importPreview.set_frame(pl.DataFrame())
+                self.importInfoChanged.emit()
+                return info
         except Exception as e:
-            self.toast.emit(f"Import failed: {e}", "error")
+            info = {"error": f"{type(e).__name__}: {e}", "path": path, "sheet": sheet}
+            self._import_info = info
+            self.importPreview.set_frame(pl.DataFrame())
+            self.importInfoChanged.emit()
+            return info
         finally:
             self._set_busy("")
+        r = result.report
+        self._pending_import = (path, sheet or None, result)
+        info = {
+            "error": "", "path": path, "sheet": sheet, "statement": r.statement(),
+            "records": r.records_in_file, "loaded": r.rows_loaded, "rejected": r.rows_rejected,
+            "blank": r.blank_lines, "multiline": r.multiline_records, "reconciles": r.reconciles,
+            "passes": result.passes(), "kind": r.file_kind,
+            "encoding": {"utf-8": "UTF-8", "utf-8-sig": "UTF-8 (BOM)", "cp1252": "Windows-1252",
+                         "utf-16-le": "UTF-16", "utf-16-be": "UTF-16", "latin-1": "Latin-1"}.get(r.encoding or "", r.encoding or ""),
+            "delimiter": DELIMITER_NAMES.get(r.delimiter or "", r.delimiter or ""),
+            "lineEnding": r.line_ending or "", "header": r.has_header,
+            "warnings": list(r.warnings),
+            "columns": [{"name": k, "type": v.get("type") or "", "note": v.get("note") or ""} for k, v in r.columns.items()],
+            "rejects": [{"line": x["line"], "reason": x["reason"], "raw": (x["raw"] or "")[:300]}
+                        for x in result.rejects.head(500).to_dicts()],
+            "contract": list(r.contract_checks),
+        }
+        self._import_info = info
+        self.importPreview.set_frame(result.frame.head(200))
+        self._import_profiles = column_profiles(result.frame.head(200)) if result.frame.width else []
+        self.importInfoChanged.emit()
+        return info
+
+    @Property("QVariantMap", notify=importInfoChanged)
+    def importInfo(self):
+        return self._import_info
+
+    @Property("QVariantList", notify=importInfoChanged)
+    def importProfiles(self):
+        return getattr(self, "_import_profiles", [])
+
+    @Slot(str, bool, result=bool)
+    def importInspected(self, name: str, accept_rejects: bool) -> bool:
+        """Add the last inspected file as a dataset. A file with rejected
+        rows loads only when the auditor accepts them; they stay with the
+        dataset (quarantined) and are listed as a finding."""
+        from caatmaster.core.project_manager import Dataset, file_fingerprint
+        if not self._pending_import:
+            self.toast.emit("Choose a file to import first", "info")
+            return False
+        path, sheet, result = self._pending_import
+        r = result.report
+        if not r.reconciles:
+            self.toast.emit("Import stopped: the record counts don't reconcile", "error")
+            return False
+        if r.rows_rejected and not accept_rejects:
+            self.toast.emit(f"Not imported: {r.rows_rejected:,} rows could not be loaded. Review them, then "
+                            f"import with them set aside.", "error")
+            return False
+        if not self.project:
+            self.newProject("Untitled project", "", "", "")
+        df = result.frame
+        base = name.strip() or (Path(path).stem + (f"_{sheet}" if sheet else ""))
+        ds = Dataset(name=self._unique_name(base), dataframe=df, source_file_path=path, source_sheet_name=sheet)
+        ds.fingerprint = file_fingerprint(path, df, sheet)
+        rep = r.to_dict()
+        if r.rows_rejected:
+            import getpass
+            from datetime import datetime
+            rep["rejects_accepted"] = {"by": getpass.getuser(), "at": datetime.now().isoformat(timespec="seconds")}
+        ds.import_report = rep
+        ds.rejected_rows = result.rejects if result.rejects.height else None
+        ds.set_pipeline(self._Pipeline(df))
+        ds.transformation_pipeline.set_parameters(self.project.parameters)
+        self.project.add_dataset(ds)
+        self.dataset = ds
+        self._pending_import = None
+        self._attach_ai()
+        self._mark_dirty()
+        self._refresh()
+        msg = f"Imported {ds.name} · {r.statement()}"
+        self.toast.emit(msg, "warning" if r.rows_rejected else "success")
+        return True
 
     def _unique_name(self, base: str) -> str:
         names = {d.name for d in self.project.list_datasets()} if self.project else set()
@@ -435,6 +531,7 @@ class Backend(VizMixin):
                                 f"{len(self.pipeline.steps)} steps", "success")
             except Exception as e:
                 self.toast.emit(f"Refresh failed: {e}", "error")
+                self.datasetChanged.emit()
         else:
             self.toast.emit("This dataset has no source file to refresh from", "info")
 
@@ -519,14 +616,26 @@ class Backend(VizMixin):
             src = f"{d.source_operation.replace('_', ' ')} of {', '.join(parents) or 'another dataset'}"
         else:
             src = "Created in CaatMaster"
+        from caatmaster.core.data_processor import row_change_note
+        from caatmaster.services.report_data import completeness
         base = self.pipeline.original_df.height if self.pipeline else 0
+        comp = completeness(d)
         items = [{"n": 0, "title": "Source", "detail": f"{src} · {base:,} rows", "latest": False,
-                  "on": True, "op": "", "isSource": True}]
+                  "on": True, "op": "", "isSource": True, "rows": comp, "rowNote": "",
+                  "rowLevel": "warning" if d.rejected_rows is not None and d.rejected_rows.height else ""}]
         for i, s in enumerate(self.pipeline.steps if self.pipeline else []):
             label = self._registry.get(s.operation_id, {}).get("display_name", s.operation_id)
+            note = row_change_note(s)
+            if s.rows_in is None or s.rows_out is None:
+                rows = ""
+            elif s.rows_in == s.rows_out:
+                rows = f"{s.rows_out:,} rows"
+            else:
+                rows = f"{s.rows_in:,} → {s.rows_out:,} rows"
             items.append({"n": i + 1, "title": label, "detail": self.describe_step(s.operation_id, s.params),
                           "latest": False, "on": bool(getattr(s, "enabled", True)), "op": s.operation_id,
-                          "isSource": False})
+                          "isSource": False, "rows": rows, "rowNote": note[1] if note else "",
+                          "rowLevel": note[0] if note else ""})
         items[-1]["latest"] = True
         return items
 
@@ -563,6 +672,20 @@ class Backend(VizMixin):
     @Property(str, notify=datasetChanged)
     def datasetSqlName(self):
         return sql_name(self.dataset.name) if self.dataset else ""
+
+    @Property(str, notify=datasetChanged)
+    def completeness(self):
+        """'N records in file · N loaded · N rejected' for an imported dataset."""
+        from caatmaster.services.report_data import completeness
+        return completeness(self.dataset) if self.dataset else ""
+
+    @Property(str, notify=datasetChanged)
+    def completenessTone(self):
+        from caatmaster.core.safe_import import ImportReport
+        rep = ImportReport.from_dict(self.dataset.import_report) if self.dataset else None
+        if not rep:
+            return ""
+        return "success" if rep.reconciles and not rep.rows_rejected and rep.contract_passed else "warning"
 
     @Property(bool, notify=datasetChanged)
     def canRefresh(self):
@@ -713,6 +836,14 @@ class Backend(VizMixin):
         if not self.project or ds_id not in self.project.datasets:
             return
         d = self.project.datasets[ds_id]
+        if column.startswith("__"):
+            from caatmaster.services.report_data import import_finding_rows
+            rows = import_finding_rows(d, column)
+            rows = rows if rows is not None else pl.DataFrame()
+            self.findingGrid.set_frame(rows.head(5000), [])
+            self._finding_profiles = column_profiles(rows, []) if rows.width else []
+            self.findingChanged.emit()
+            return
         df = self._frame if self.dataset and d.id == self.dataset.id else d.get_current_dataframe()
         if column in df.columns:
             rows = df.filter(pl.col(column))

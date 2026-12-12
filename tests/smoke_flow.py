@@ -48,7 +48,18 @@ b.exportData("dataset", f"{TMP}/out.xlsx"); b.exportData("sql", f"{TMP}/out.csv"
 b.saveProjectAs(f"{TMP}/flow.caat"); b.closeProject(); b.openProject(f"{TMP}/flow.caat")
 print("reopened", b.projectName, b.datasetCount, b.datasetName, b.stepCount, b.rowCount)
 b.deleteStep(1); print("after delete", b.stepCount, b.rowCount)
-errors = [m for k, m in msgs if k == "error"]
+# Safe import: a broken file is refused until its bad rows are set aside,
+# then they're a finding with line numbers.
+broken = os.path.join(ROOT, "tests", "data", "broken_payments.csv")
+info = b.inspectImport(broken, "", "", "", "auto")
+assert info["statement"] == "5 records in file · 3 loaded · 2 rejected", info["statement"]
+assert [r["line"] for r in info["rejects"]] == [3, 5], info["rejects"]
+assert not b.importInspected("Broken", False)   # refused: expected error toast below
+assert b.importInspected("Broken", True)
+assert b.completeness.endswith("2 rejected") and b.findings[0]["column"] == "__import_rejects__"
+print("safe import", b.completeness)
+
+errors = [m for k, m in msgs if k == "error" and not m.startswith("Not imported: 2 rows")]
 print("ERRORS:", errors)
 assert b.datasetCount >= 4 and b.stepCount >= 0, "reopen lost datasets"
 sys.exit(1 if errors else 0)

@@ -52,6 +52,8 @@ jobs:
           }
           python -m app.main --screen operation --op audit_benford_law --shot shots-ci/benford.png
           python -m app.main --screen ai --demo-ai --shot shots-ci/ai.png
+          python -m app.main --screen import --sample --file tests/data/broken_payments.csv --shot shots-ci/import.png
+          if (-not (Test-Path shots-ci/import.png)) { throw "import dialog did not render" }
 
       - name: Build app (PyInstaller)
         shell: pwsh

@@ -202,6 +202,9 @@ Item {
                     required property bool latest
                     required property bool on
                     required property bool isSource
+                    required property string rows
+                    required property string rowNote
+                    required property string rowLevel
                     required property int index
                     width: ListView.view.width
                     height: col.implicitHeight + 18
@@ -224,6 +227,11 @@ Item {
                                font.strikeout: !st.on }
                         Text { text: detail; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 12; width: parent.width
                                wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                        Text { visible: st.rows !== ""; text: st.rows; width: parent.width; elide: Text.ElideRight
+                               color: st.rowLevel === "warning" ? theme.t.warningText : theme.t.text3
+                               font.family: theme.t.fontUi; font.pixelSize: 11; font.weight: st.rowLevel === "warning" ? Font.DemiBold : Font.Normal }
+                        Text { visible: st.rowNote !== ""; text: st.rowNote; width: parent.width; wrapMode: Text.Wrap
+                               color: st.rowLevel === "warning" ? theme.t.warningText : theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
                     }
                     Row {
                         id: actions
@@ -345,7 +353,9 @@ Item {
                     Chip { text: backend.rowCount.toLocaleString(Qt.locale("en_US"), "f", 0) + " rows"; tone: "outline" }
                     Chip { text: backend.columnCount + " columns"; tone: "outline" }
                     Chip { visible: backend.stepCount > 0; text: backend.stepCount + (backend.stepCount === 1 ? " step" : " steps"); tone: "accent"; iconName: "layers" }
-                    Chip { visible: backend.flagSummary !== ""; text: backend.flagSummary; tone: "warning"; iconName: "flag" } } }
+                    Chip { visible: backend.flagSummary !== ""; text: backend.flagSummary; tone: "warning"; iconName: "flag" }
+                    Chip { visible: backend.completeness !== ""; text: backend.completeness; tone: backend.completenessTone
+                           iconName: backend.completenessTone === "success" ? "check" : "alert" } } }
             Btn { iconName: "refresh"; implicitWidth: 34; visible: backend.canRefresh; onClicked: backend.refreshFromSource()
                   ToolTipBubble { text: "Re-read the source file and replay all steps"; shown: parent.hovered && !screenshotMode; y: 40; x: -200 } }
             Btn { text: "Split column"; iconName: "split"; onClicked: root.splitRequested() }

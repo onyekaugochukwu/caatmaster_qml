@@ -62,7 +62,8 @@ def project_findings(project, overrides: Optional[Dict[str, pl.DataFrame]] = Non
             except Exception:
                 continue
             yield d.id, d.name, df, (d.transformation_pipeline.steps if d.transformation_pipeline else [])
-    return report_data.findings(frames())
+    found = report_data.findings(frames())
+    return report_data.import_findings(project.list_datasets()) + found
 
 
 def build_html(project, title: str = "", author: str = "", include: Optional[List[str]] = None,
@@ -105,6 +106,9 @@ def build_html(project, title: str = "", author: str = "", include: Optional[Lis
                                                                             for k, v in p.parameters.items()]))
     if "datasets" in include:
         out.append("<h2>Datasets and sources</h2>")
+        comp = [[d.name, report_data.completeness(d)] for d in p.list_datasets() if report_data.completeness(d)]
+        if comp:
+            out.append("<h3>Completeness of imported data</h3>" + table(["Dataset", "Completeness"], comp))
         rows = []
         for d in p.list_datasets():
             try:
@@ -152,7 +156,7 @@ def build_html(project, title: str = "", author: str = "", include: Optional[Lis
         out.append("<h2>Findings</h2>" + ("" if fs else "<p class='muted'>No rows were flagged.</p>"))
         if fs:
             out.append(table(["Flag", "Dataset", "Flagged rows", "Of", "Share"],
-                             [[f["column"].replace("_", " "), f["dataset"], f"{f['count']:,}", f"{f['total']:,}",
+                             [[f.get("label") or f["column"].replace("_", " "), f["dataset"], f"{f['count']:,}", f"{f['total']:,}",
                                f"{f['share'] * 100:.1f}%"] for f in fs]))
     if "charts" in include:
         charts = p.metadata.get("charts", [])
@@ -209,7 +213,8 @@ def write_workbook(project, path: str) -> str:
             sheets[tn] = (pl.DataFrame([dict(zip(t["columns"], row)) for row in t["rows"]]) if t["rows"]
                           else pl.DataFrame({c: [] for c in t["columns"]}))
     fs = project_findings(project)
-    sheets["Findings"] = (pl.DataFrame([{k: x[k] for k in ("dataset", "column", "count", "total")} for x in fs])
+    sheets["Findings"] = (pl.DataFrame([{"dataset": x["dataset"], "finding": x.get("label") or x["column"],
+                                         "count": x["count"], "total": x["total"], "detail": x.get("detail", "")} for x in fs])
                           if fs else pl.DataFrame({"dataset": []}))
     with xlsxwriter.Workbook(path) as wb:
         for name, df in sheets.items():

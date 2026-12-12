@@ -26,7 +26,7 @@ Rectangle {
         var n = p.name.length
         if (p.kind === "num") return Math.max(130, n * 8 + 72)
         if (p.kind === "date") return Math.max(120, n * 8 + 70)
-        if (/desc/i.test(p.name)) return 220
+        if (/desc|reason|detail|note|memo|raw/i.test(p.name)) return 300
         return Math.max(116, n * 8 + 70)
     }
 

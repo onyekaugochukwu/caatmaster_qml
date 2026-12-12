@@ -37,7 +37,7 @@ Item {
                     border.color: index === root.sel ? theme.t.accent : theme.t.border
                     Column { x: 12; y: 10; width: parent.width - 24; spacing: 5
                         RowLayout { width: parent.width
-                            Text { text: modelData.column.replace(/_/g, " "); color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 13; font.weight: Font.DemiBold
+                            Text { text: modelData.label || modelData.column.replace(/_/g, " "); color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 13; font.weight: Font.DemiBold
                                    Layout.fillWidth: true; elide: Text.ElideRight }
                             Text { text: modelData.count.toLocaleString(Qt.locale("en_US"), "f", 0); color: theme.t.warningText; font.family: theme.t.fontUi; font.pixelSize: 14; font.weight: Font.Bold } }
                         Text { text: modelData.dataset + (modelData.step ? " · step " + modelData.step : ""); color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
@@ -55,9 +55,11 @@ Item {
         visible: !!root.f
         RowLayout { Layout.fillWidth: true; spacing: 8
             ColumnLayout { spacing: 4
-                Text { text: root.f ? root.f.column.replace(/_/g, " ") : ""; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 22; font.weight: Font.DemiBold }
-                Text { text: root.f ? root.f.count.toLocaleString(Qt.locale("en_US"), "f", 0) + " of " + root.f.total.toLocaleString(Qt.locale("en_US"), "f", 0)
-                                      + " rows flagged (" + (root.f.share * 100).toFixed(1) + "%) in " + root.f.dataset : ""
+                Text { text: root.f ? (root.f.label || root.f.column.replace(/_/g, " ")) : ""; color: theme.t.text; font.family: theme.t.fontDisplay; font.pixelSize: 22; font.weight: Font.DemiBold }
+                Text { text: !root.f ? "" : root.f.kind === "import" ? root.f.count.toLocaleString(Qt.locale("en_US"), "f", 0) + " rows set aside in " + root.f.dataset + " · " + root.f.detail
+                                      : root.f.kind ? root.f.detail
+                                      : root.f.count.toLocaleString(Qt.locale("en_US"), "f", 0) + " of " + root.f.total.toLocaleString(Qt.locale("en_US"), "f", 0)
+                                      + " rows flagged (" + (root.f.share * 100).toFixed(1) + "%) in " + root.f.dataset
                        color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13 } }
             Item { Layout.fillWidth: true }
             Btn { visible: !!root.f && root.f.hasReport; text: "Open report"; iconName: "chart"; onClicked: root.openReport(root.f.datasetId, root.f.step) }

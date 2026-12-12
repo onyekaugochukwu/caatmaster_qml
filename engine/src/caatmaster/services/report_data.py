@@ -69,6 +69,79 @@ def is_flag_column(name: str, dtype) -> bool:
                                     or "suspicious" in lc or "conflict" in lc)
 
 
+IMPORT_REJECTS = "__import_rejects__"
+CONTRACT_FAILURES = "__contract__"
+ROW_CHANGES = "__row_changes__"
+
+
+def completeness(dataset) -> str:
+    """The dataset's completeness line ("N records in file · N loaded ·
+    N rejected"), or "" when it wasn't imported through safe import."""
+    from caatmaster.core.safe_import import ImportReport
+    rep = ImportReport.from_dict(getattr(dataset, "import_report", None))
+    return rep.statement() if rep else ""
+
+
+def import_findings(datasets) -> List[Dict[str, Any]]:
+    """Findings that come from importing and processing the data rather than
+    from a test: rows an import could not load, data-contract checks that
+    failed, and steps that changed the row count when they shouldn't have.
+    `datasets` are Dataset objects. Listed before the tests' findings."""
+    from caatmaster.core.safe_import import ImportReport
+    from caatmaster.core.data_processor import row_change_note
+    out = []
+    for d in datasets:
+        rep = ImportReport.from_dict(getattr(d, "import_report", None))
+        rej = getattr(d, "rejected_rows", None)
+        n = rej.height if isinstance(rej, pl.DataFrame) else (rep.rows_rejected if rep else 0)
+        if n:
+            total = rep.records_in_file if rep else n
+            out.append({"dataset": d.name, "datasetId": d.id, "column": IMPORT_REJECTS, "kind": "import",
+                        "label": "Rows the import could not load", "count": n, "total": total,
+                        "share": n / max(total, 1), "step": 0, "op": "", "hasReport": False,
+                        "detail": rep.statement() if rep else ""})
+        failed = [c for c in (rep.contract_checks if rep else []) if not c.get("passed")]
+        if failed:
+            out.append({"dataset": d.name, "datasetId": d.id, "column": CONTRACT_FAILURES, "kind": "contract",
+                        "label": "Data contract checks not met", "count": len(failed),
+                        "total": len(rep.contract_checks), "share": len(failed) / max(len(rep.contract_checks), 1),
+                        "step": 0, "op": "", "hasReport": False,
+                        "detail": "; ".join(f"{c['name']}: {c.get('detail', '')}" for c in failed)})
+        steps = d.transformation_pipeline.steps if getattr(d, "transformation_pipeline", None) else []
+        notes = [(i + 1, s, row_change_note(s)) for i, s in enumerate(steps)]
+        warns = [(i, s, n) for i, s, n in notes if n and n[0] == "warning"]
+        if warns:
+            out.append({"dataset": d.name, "datasetId": d.id, "column": ROW_CHANGES, "kind": "rows",
+                        "label": "Steps that changed the row count", "count": len(warns), "total": len(steps),
+                        "share": len(warns) / max(len(steps), 1), "step": warns[0][0], "op": "",
+                        "hasReport": False,
+                        "detail": "; ".join(f"step {i}: {n[1]}" for i, s, n in warns)})
+    return out
+
+
+def import_finding_rows(dataset, column: str) -> Optional[pl.DataFrame]:
+    """The rows behind an import finding, for the findings grid."""
+    from caatmaster.core.safe_import import ImportReport
+    if column == IMPORT_REJECTS:
+        rej = getattr(dataset, "rejected_rows", None)
+        return rej if isinstance(rej, pl.DataFrame) else pl.DataFrame(schema={"line": pl.Int64, "raw": pl.Utf8, "reason": pl.Utf8})
+    if column == CONTRACT_FAILURES:
+        rep = ImportReport.from_dict(getattr(dataset, "import_report", None))
+        checks = rep.contract_checks if rep else []
+        return pl.DataFrame([{"check": c["name"], "result": "met" if c.get("passed") else "NOT met",
+                              "detail": c.get("detail", "")} for c in checks]) if checks else None
+    if column == ROW_CHANGES:
+        from caatmaster.core.data_processor import row_change_note
+        steps = dataset.transformation_pipeline.steps if dataset.transformation_pipeline else []
+        rows = []
+        for i, s in enumerate(steps):
+            n = row_change_note(s)
+            rows.append({"step": i + 1, "operation": s.operation_id, "rows_in": s.rows_in, "rows_out": s.rows_out,
+                         "note": n[1] if n else ""})
+        return pl.DataFrame(rows) if rows else None
+    return None
+
+
 def findings(datasets: Iterable[Tuple[str, str, pl.DataFrame, list]]) -> List[Dict[str, Any]]:
     """datasets: (id, name, current frame, pipeline steps). Every flag column
     with flagged rows, largest first, with the step that created it."""
