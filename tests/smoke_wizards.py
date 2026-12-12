@@ -52,3 +52,4 @@ run("access", "sox_sod_analysis", {"user_column": "User", "action_column": "Role
                                    "conflicts": [{"a": "Create Vendor", "b": "Pay Vendor", "c": "", "severity": "High"}]})
 run("access", "sox_access_review", {"status_column": "Status"})
 print("FAILED:", fails)
+sys.exit(1 if fails else 0)

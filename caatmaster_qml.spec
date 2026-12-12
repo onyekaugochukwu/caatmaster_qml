@@ -29,7 +29,9 @@ datas = [(str(root / "qml"), "qml"), (str(root / "assets"), "assets")]
 datas += collect_data_files("arelle")
 binaries = []
 for pkg in ("cryptography", "xgboost", "lightgbm"):
-    d, b, h = collect_all(pkg)
+    # Skip the packages' own test helpers: xgboost.testing imports pytest and
+    # aborts the build when pytest is installed without hypothesis.
+    d, b, h = collect_all(pkg, filter_submodules=lambda name: ".testing" not in name and ".tests" not in name)
     datas += d; binaries += b; hiddenimports += h
 
 a = Analysis(

@@ -1,6 +1,7 @@
 """Headless smoke test: open the sample project, preview every generic
 operation with plausible parameters, save/reopen a .caat."""
-import os, sys
+import os, sys, tempfile
+TMP = tempfile.gettempdir().replace("\\", "/")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "engine/src")]
@@ -39,5 +40,9 @@ for o in b.operations:
     ok += not b.opPreviewError
 print("preview ok", ok, "failed", len(fails))
 for f in fails: print("  ", f)
-b.saveProjectAs("/tmp/t1.caat"); b.closeProject(); b.openProject("/tmp/t1.caat")
+b.saveProjectAs(f"{TMP}/t1.caat"); b.closeProject(); b.openProject(f"{TMP}/t1.caat")
 print(b.projectName, b.datasetCount, msgs[-1])
+# Some operations need specific inputs that this generic pass doesn't give
+# them; the count guards against operations that used to work breaking.
+assert ok >= 87, f"only {ok} operations previewed"
+assert msgs[-1][0] == "success" and b.datasetCount == 2, "save/reopen failed"

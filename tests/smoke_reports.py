@@ -1,5 +1,6 @@
 """Headless: run tests, chart, pin, export HTML/PDF/XLSX report."""
-import os, sys
+import os, sys, tempfile
+TMP = tempfile.gettempdir().replace("\\", "/")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("MPLBACKEND", "Agg")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "engine/src")]
@@ -18,8 +19,9 @@ b.renderChart("bar", {"category_column": "Account", "value_column": "Amount"}, 9
 print("chart", b.chartUrl[-20:], b.chartError)
 b.pinChart()
 for ext in ("html", "pdf"):
-    b.exportReport("FY2026 GL Audit report", "Test", ["overview", "datasets", "trail", "tests", "findings", "charts"], f"/tmp/report.{ext}")
-b.exportAuditWorkbook("/tmp/report.xlsx")
+    b.exportReport("FY2026 GL Audit report", "Test", ["overview", "datasets", "trail", "tests", "findings", "charts"], f"{TMP}/report.{ext}")
+b.exportAuditWorkbook(f"{TMP}/report.xlsx")
 for ext in ("html", "pdf", "xlsx"):
-    print(ext, os.path.getsize(f"/tmp/report.{ext}"))
+    print(ext, os.path.getsize(f"{TMP}/report.{ext}"))
 print("ERRORS:", errs)
+sys.exit(1 if errs else 0)

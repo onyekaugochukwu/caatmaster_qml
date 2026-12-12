@@ -35,6 +35,7 @@ jobs:
 
       - name: Smoke tests (engine through the QML backend)
         run: |
+          $ErrorActionPreference = "Stop"; $PSNativeCommandUseErrorActionPreference = $true
           python tests/smoke_flow.py
           python tests/smoke_wizards.py
           python tests/smoke_reports.py
