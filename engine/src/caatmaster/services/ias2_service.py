@@ -46,7 +46,7 @@ class IAS2Service:
         cost_col = mapping.get('cost')
         price_col = mapping.get('selling_price')
         if not cost_col or not price_col or cost_col not in df.columns or price_col not in df.columns:
-            return df
+            raise ValueError("IAS 2: map the cost and selling price columns")
 
         costs_to_sell_col = mapping.get('costs_to_sell')
         quantity_col = mapping.get('quantity')

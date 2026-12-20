@@ -36,7 +36,7 @@ class SoxService:
             - sod_conflict_detail (str)
         """
         if not user_col or not action_col or user_col not in df.columns or action_col not in df.columns:
-            return df
+            raise ValueError(f"Segregation of duties: map the user and action columns (got {user_col!r}, {action_col!r})")
 
         # Strategy:
         # 1. Group by User to get list of unique actions per user
@@ -145,7 +145,7 @@ class SoxService:
             DataFrame with a new "access_review_flag" boolean column.
         """
         if status_col not in df.columns:
-            return df
+            raise ValueError(f"User access review: status column {status_col!r} isn't in the data")
 
         terminated_values = terminated_values or ["Terminated", "Inactive", "Disabled", "Suspended"]
         normalized = [v.strip().lower() for v in terminated_values]

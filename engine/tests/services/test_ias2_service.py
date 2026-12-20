@@ -61,9 +61,9 @@ class TestDetectNrvWritedowns:
         )
         assert tolerant_result["ias2_writedown_flag"].to_list() == [False]
 
-    def test_missing_required_columns_returns_unchanged(self):
+    def test_missing_required_columns_raises(self):
         from caatmaster.services.ias2_service import IAS2Service
 
         df = pl.DataFrame({"cost": [10.0]})
-        result = IAS2Service().detect_nrv_writedowns(df, {"cost": "cost", "selling_price": "missing"})
-        assert "ias2_nrv" not in result.columns
+        with pytest.raises(ValueError):
+            IAS2Service().detect_nrv_writedowns(df, {"cost": "cost", "selling_price": "missing"})

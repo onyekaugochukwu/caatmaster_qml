@@ -119,12 +119,12 @@ class TestDetectMarginShiftsCusum:
         margins = result.sort("period")["ifrs15_margin"].to_list()
         assert margins[1] is None
 
-    def test_missing_columns_returns_unchanged(self):
+    def test_missing_columns_raises(self):
         from caatmaster.services.ifrs15_service import IFRS15Service
 
         df = pl.DataFrame({"revenue": [1.0]})
-        result = IFRS15Service().detect_margin_shifts_cusum(df, "revenue", "cost", "period")
-        assert "ifrs15_margin" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS15Service().detect_margin_shifts_cusum(df, "revenue", "cost", "period")
 
     def test_row_order_preserved(self):
         from caatmaster.services.ifrs15_service import IFRS15Service
@@ -171,9 +171,9 @@ class TestDetectRevenueTimingGap:
         assert result["ifrs15_timing_gap_days"].to_list() == [10]
         assert result["ifrs15_premature_recognition_flag"].to_list() == [False]
 
-    def test_missing_columns_returns_unchanged(self):
+    def test_missing_columns_raises(self):
         from caatmaster.services.ifrs15_service import IFRS15Service
 
         df = pl.DataFrame({"rev_date": [date(2024, 1, 1)]})
-        result = IFRS15Service().detect_revenue_timing_gap(df, "rev_date", "delivery_date")
-        assert "ifrs15_timing_gap_days" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS15Service().detect_revenue_timing_gap(df, "rev_date", "delivery_date")

@@ -68,7 +68,7 @@ class IFRS9Service:
                 target_dpd_col = calc_dpd_col
             else:
                 # Cannot proceed without DPD
-                return df
+                raise ValueError("IFRS 9 staging: map days past due, or both payment date and due date")
 
         # 2. Determine Stage
         # Stage 1: DPD <= 30 (Performing)
@@ -184,7 +184,7 @@ class IFRS9Service:
         ead_col = mapping.get('exposure')
         lgd_col = mapping.get('lgd')
         if not ead_col or not lgd_col or ead_col not in df.columns or lgd_col not in df.columns:
-            return df
+            raise ValueError("IFRS 9 scenario ECL: map the exposure (EAD) and LGD columns")
 
         weights = weights or {'base': 0.5, 'upside': 0.25, 'downside': 0.25}
         scenario_pd_cols = {
@@ -193,11 +193,11 @@ class IFRS9Service:
             if mapping.get(f'pd_{scenario}') and mapping[f'pd_{scenario}'] in df.columns
         }
         if not scenario_pd_cols:
-            return df
+            raise ValueError("IFRS 9 scenario ECL: map a PD column for at least one weighted scenario (pd_base, pd_upside, ...)")
 
         total_weight = sum(weights[s] for s in scenario_pd_cols)
         if total_weight <= 0:
-            return df
+            raise ValueError("IFRS 9 scenario ECL: scenario weights must add up to more than zero")
 
         weighted_pd_expr = None
         for scenario, col in scenario_pd_cols.items():

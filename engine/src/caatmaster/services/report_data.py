@@ -72,6 +72,22 @@ def is_flag_column(name: str, dtype) -> bool:
 IMPORT_REJECTS = "__import_rejects__"
 CONTRACT_FAILURES = "__contract__"
 ROW_CHANGES = "__row_changes__"
+FAILED_CHECKS = "__checks__"
+
+
+def step_checks(dataset) -> List[Dict[str, Any]]:
+    """Whole-dataset checks the dataset's steps ran (trial balance nets to
+    zero, sample conclusion, ...), each {step, operation, name, passed, detail}."""
+    from caatmaster.core.operation_registry import OPERATION_REGISTRY
+    out = []
+    pipe = getattr(dataset, "transformation_pipeline", None)
+    for i, st in enumerate(pipe.steps if pipe else []):
+        if not getattr(st, "enabled", True):
+            continue
+        for c in (getattr(st, "metrics", None) or {}).get("checks", []) or []:
+            out.append({"step": i + 1, "operation": OPERATION_REGISTRY.get(st.operation_id, {}).get("display_name", st.operation_id),
+                        "name": c.get("name", ""), "passed": bool(c.get("passed")), "detail": c.get("detail", "")})
+    return out
 
 
 def completeness(dataset) -> str:
@@ -107,6 +123,19 @@ def import_findings(datasets) -> List[Dict[str, Any]]:
                         "total": len(rep.contract_checks), "share": len(failed) / max(len(rep.contract_checks), 1),
                         "step": 0, "op": "", "hasReport": False,
                         "detail": "; ".join(f"{c['name']}: {c.get('detail', '')}" for c in failed)})
+        try:
+            if getattr(d, "transformation_pipeline", None) is not None:
+                d.get_current_dataframe()          # make sure every step has run
+        except Exception:
+            pass
+        chk = step_checks(d)
+        bad = [c for c in chk if not c["passed"]]
+        if bad:
+            out.append({"dataset": d.name, "datasetId": d.id, "column": FAILED_CHECKS, "kind": "check",
+                        "label": "Checks not met", "count": len(bad), "total": len(chk),
+                        "share": len(bad) / max(len(chk), 1), "step": bad[0]["step"], "op": "",
+                        "hasReport": False,
+                        "detail": "; ".join(f"{c['name']}: {c['detail']}" for c in bad)})
         steps = d.transformation_pipeline.steps if getattr(d, "transformation_pipeline", None) else []
         notes = [(i + 1, s, row_change_note(s)) for i, s in enumerate(steps)]
         warns = [(i, s, n) for i, s, n in notes if n and n[0] == "warning"]
@@ -130,6 +159,10 @@ def import_finding_rows(dataset, column: str) -> Optional[pl.DataFrame]:
         checks = rep.contract_checks if rep else []
         return pl.DataFrame([{"check": c["name"], "result": "met" if c.get("passed") else "NOT met",
                               "detail": c.get("detail", "")} for c in checks]) if checks else None
+    if column == FAILED_CHECKS:
+        chk = step_checks(dataset)
+        return pl.DataFrame([{"step": c["step"], "test": c["operation"], "check": c["name"],
+                              "result": "met" if c["passed"] else "NOT met", "detail": c["detail"]} for c in chk]) if chk else None
     if column == ROW_CHANGES:
         from caatmaster.core.data_processor import row_change_note
         steps = dataset.transformation_pipeline.steps if dataset.transformation_pipeline else []

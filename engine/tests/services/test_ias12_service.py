@@ -84,11 +84,9 @@ class TestCalculateRequiredTaxableProfit:
         assert "ias12_required_annual_taxable_profit" in result.columns
         assert "ias12_recoverability_flag" not in result.columns
 
-    def test_missing_required_columns_returns_unchanged(self):
+    def test_missing_required_columns_raises(self):
         from caatmaster.services.ias12_service import IAS12Service
 
         df = pl.DataFrame({"dta": [1000000.0]})
-        result = IAS12Service().calculate_required_taxable_profit(
-            df, {"dta_balance": "dta", "tax_rate": "missing", "utilization_years": "missing2"}
-        )
-        assert "ias12_required_annual_taxable_profit" not in result.columns
+        with pytest.raises(ValueError):
+            IAS12Service().calculate_required_taxable_profit( df, {"dta_balance": "dta", "tax_rate": "missing", "utilization_years": "missing2"} )

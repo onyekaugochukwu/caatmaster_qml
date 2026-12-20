@@ -15,12 +15,12 @@ class TestPerformStagingDpdOnly:
         assert result["ifrs9_stage"].to_list() == [1, 2, 3]
         assert result["ifrs9_status"].to_list() == ["Performing", "Underperforming", "Non-Performing"]
 
-    def test_missing_dpd_and_dates_returns_unchanged(self):
+    def test_missing_dpd_and_dates_raises(self):
         from caatmaster.services.ifrs9_service import IFRS9Service
 
         df = pl.DataFrame({"amount": [1, 2, 3]})
-        result = IFRS9Service().perform_staging(df, {})
-        assert "ifrs9_stage" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS9Service().perform_staging(df, {})
 
     def test_ecl_calculation_when_pd_lgd_mapped(self):
         from caatmaster.services.ifrs9_service import IFRS9Service
@@ -125,19 +125,19 @@ class TestScenarioWeightedEcl:
         assert result["ifrs9_scenario_ecl"].to_list() == [pytest.approx(2000.0)]
         assert result["ifrs9_ecl_variance_flag"].to_list() == [False]
 
-    def test_missing_required_columns_returns_unchanged(self):
+    def test_missing_required_columns_raises(self):
         from caatmaster.services.ifrs9_service import IFRS9Service
 
         df = pl.DataFrame({"ead": [1.0]})
-        result = IFRS9Service().calculate_scenario_weighted_ecl(df, {"exposure": "ead", "lgd": "missing"})
-        assert "ifrs9_scenario_ecl" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS9Service().calculate_scenario_weighted_ecl(df, {"exposure": "ead", "lgd": "missing"})
 
-    def test_no_scenario_pd_mapped_returns_unchanged(self):
+    def test_no_scenario_pd_mapped_raises(self):
         from caatmaster.services.ifrs9_service import IFRS9Service
 
         df = pl.DataFrame({"ead": [1.0], "lgd": [0.4]})
-        result = IFRS9Service().calculate_scenario_weighted_ecl(df, {"exposure": "ead", "lgd": "lgd"})
-        assert "ifrs9_scenario_ecl" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS9Service().calculate_scenario_weighted_ecl(df, {"exposure": "ead", "lgd": "lgd"})
 
     def test_renormalizes_weights_when_scenario_missing(self):
         from caatmaster.services.ifrs9_service import IFRS9Service

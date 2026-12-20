@@ -67,7 +67,7 @@ class IFRS16Service:
         ibr_col = mapping.get('management_ibr')
         required = [payment_col, periods_col, ibr_col]
         if not all(required) or not all(c in df.columns for c in required):
-            return df
+            raise ValueError("IFRS 16: map the payment, number of periods and IBR columns (all three are required)")
 
         df = df.with_columns(
             _pv_ordinary_annuity(pl.col(payment_col), pl.col(ibr_col), pl.col(periods_col))

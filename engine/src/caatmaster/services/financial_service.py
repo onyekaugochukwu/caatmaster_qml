@@ -408,11 +408,21 @@ class FinancialService:
             expr = safe_div(get_col('revenue'), get_col('total_assets'), 'ratio_asset_turnover')
             if expr is not None: expressions.append(expr)
 
+        # Every ratio asked for must be calculated: name the ones that can't
+        # be, rather than leaving them out silently.
+        produced = {e.meta.output_name() for e in expressions}
+        known = [r for r in ratios_to_calculate if isinstance(r, str)]
+        not_done = [r for r in known
+                    if f"ratio_{r}" not in produced and f"ratio_{r.replace('_ratio', '')}" not in produced]
+        if not_done and expressions:
+            raise ValueError("Financial ratios: can't calculate " + ", ".join(not_done)
+                             + "; map the columns they need")
+
         # Apply calculations
         if expressions:
             return df.with_columns(expressions)
         
-        return df
+        raise ValueError("Financial ratios: none of the selected ratios could be calculated; map the columns each one needs")
 
     def calculate_vertical_analysis(
         self,
@@ -425,7 +435,7 @@ class FinancialService:
         as a percentage of the base column (e.g., Total Assets or Revenue).
         """
         if base_column not in df.columns:
-            return df
+            raise ValueError(f"Vertical analysis: base column {base_column!r} isn't in the data")
 
         expressions = []
         for col in columns_to_analyze:
@@ -454,7 +464,7 @@ class FinancialService:
         change from the previous period.
         """
         if period_column not in df.columns:
-            return df
+            raise ValueError(f"Horizontal analysis: period column {period_column!r} isn't in the data")
 
         # Ensure sorted by period
         df_sorted = df.sort(period_column)
@@ -504,7 +514,7 @@ class FinancialService:
         # Check if we have enough to calculate
         required = [ca, cl, ta, eq, tl, rev]
         if not all(r and r in df.columns for r in required):
-            return df
+            raise ValueError("Altman Z-score: map current assets, current liabilities, total assets, equity, total liabilities and revenue")
 
         # X1: Working Capital / Total Assets
         x1 = (pl.col(ca) - pl.col(cl)) / pl.col(ta)

@@ -75,12 +75,12 @@ class TestCalculateLeaseLiability:
         assert "ifrs16_lease_liability" in result.columns
         assert "ifrs16_ibr_flag" not in result.columns
 
-    def test_missing_required_columns_returns_unchanged(self):
+    def test_missing_required_columns_raises(self):
         from caatmaster.services.ifrs16_service import IFRS16Service
 
         df = pl.DataFrame({"payment": [1000.0]})
-        result = IFRS16Service().calculate_lease_liability(df, {"payment": "payment"})
-        assert "ifrs16_lease_liability" not in result.columns
+        with pytest.raises(ValueError):
+            IFRS16Service().calculate_lease_liability(df, {"payment": "payment"})
 
     def test_custom_threshold_bps(self):
         from caatmaster.services.ifrs16_service import IFRS16Service

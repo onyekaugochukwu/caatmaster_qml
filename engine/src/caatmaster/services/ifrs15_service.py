@@ -133,7 +133,7 @@ class IFRS15Service:
         """
         required = [revenue_col, cost_col, date_col] + ([group_col] if group_col else [])
         if not all(c and c in df.columns for c in required):
-            return df
+            raise ValueError(f"IFRS 15 margin test: columns missing: {[c for c in required if not c or c not in df.columns]}")
 
         working = df.with_row_index("_ifrs15_row_idx")
         working = working.with_columns(
@@ -184,7 +184,7 @@ class IFRS15Service:
             'ifrs15_premature_recognition_flag'.
         """
         if revenue_date_col not in df.columns or delivery_date_col not in df.columns:
-            return df
+            raise ValueError(f"IFRS 15 timing test: revenue date {revenue_date_col!r} and delivery date {delivery_date_col!r} must both be columns in the data")
 
         df = df.with_columns(
             (pl.col(revenue_date_col) - pl.col(delivery_date_col)).dt.total_days()

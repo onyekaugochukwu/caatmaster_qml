@@ -62,19 +62,15 @@ def test_profitability_ratios(financial_df):
     assert result["ratio_net_profit_margin"][0] == 0.05
 
 def test_missing_columns_safe(financial_df):
-    """Test that missing mapping doesn't crash but skips"""
+    """A ratio that can't be calculated is an error naming it, never a
+    silently missing column (a skipped test must not look like a clean one)."""
     service = FinancialService()
     # Missing 'current_liabilities'
     mapping = {
         "current_assets": "assets_curr"
     }
-    ratios = ["current_ratio"]
-
-    result = service.calculate_ratios(financial_df, mapping, ratios)
-
-    # Column should not be created if inputs missing
-    assert "ratio_current" not in result.columns
-    assert len(result.columns) == len(financial_df.columns)
+    with pytest.raises(ValueError, match="none of the selected ratios"):
+        service.calculate_ratios(financial_df, mapping, ["current_ratio"])
 
 
 class TestDivisionByZero:

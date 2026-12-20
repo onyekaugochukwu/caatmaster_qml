@@ -15,7 +15,7 @@ Item {
         { title: "Controls", icon: "check", ops: ["sox_sod_analysis", "sox_access_review", "audit_flag_rows", "coso_risk_heatmap"] },
         { title: "Sampling & stratification", icon: "chart", ops: ["sampling", "stratification", "aging_analysis", "trend_analysis", "top_bottom", "cross_tabulation"] },
         { title: "Accounting standards", icon: "file", ops: ["ifrs9_staging", "ifrs9_scenario_ecl", "ifrs15_margin_cusum", "ifrs15_timing_gap", "ifrs16_lease_liability", "ias2_nrv_writedown", "ias12_dta_recoverability", "ias21_fx_rate_check", "ias36_implied_growth_rate", "ias37_provision_trend"] },
-        { title: "Financial analysis", icon: "hash", ops: ["financial_ratios", "reshape_statement_to_concepts", "compare_datasets"] }
+        { title: "Financial analysis", icon: "hash", ops: ["tb_integrity_check", "financial_ratios", "reshape_statement_to_concepts", "compare_datasets"] }
     ]
     function opInfo(id) { var ops = backend.operations; for (var i = 0; i < ops.length; i++) if (ops[i].id === id) return ops[i]; return null }
 

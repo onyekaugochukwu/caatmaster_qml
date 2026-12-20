@@ -89,14 +89,12 @@ class TestCalculateImpliedGrowthRate:
         result = IAS36Service().calculate_implied_growth_rate(df, "carrying_value", "discount_rate", ["cf1"])
         assert result["ias36_implied_growth_rate"].to_list() == [None]
 
-    def test_missing_columns_returns_unchanged(self):
+    def test_missing_columns_raises(self):
         from caatmaster.services.ias36_service import IAS36Service
 
         df = pl.DataFrame({"carrying_value": [1000.0]})
-        result = IAS36Service().calculate_implied_growth_rate(
-            df, "carrying_value", "discount_rate", ["cf1"]
-        )
-        assert "ias36_implied_growth_rate" not in result.columns
+        with pytest.raises(ValueError):
+            IAS36Service().calculate_implied_growth_rate( df, "carrying_value", "discount_rate", ["cf1"] )
 
     def test_no_benchmark_supplied_skips_flag_columns(self):
         from caatmaster.services.ias36_service import IAS36Service

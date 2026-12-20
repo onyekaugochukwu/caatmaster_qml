@@ -50,7 +50,7 @@ class IAS21Service:
         booked_col = mapping.get('booked_rate')
         benchmark_col = mapping.get('benchmark_rate')
         if not booked_col or not benchmark_col or booked_col not in df.columns or benchmark_col not in df.columns:
-            return df
+            raise ValueError("IAS 21: map the booked rate and benchmark rate columns")
 
         df = df.with_columns(
             pl.when(pl.col(benchmark_col) != 0)

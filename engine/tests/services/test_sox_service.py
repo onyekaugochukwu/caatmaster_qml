@@ -36,11 +36,11 @@ class TestAnalyzeSodConflictsPairwise:
         result = SoxService().analyze_sod_conflicts(transaction_log, "user", "action", [])
         assert not result["sod_conflict_found"].any()
 
-    def test_missing_columns_returns_df_unchanged(self, transaction_log):
+    def test_missing_columns_raises(self, transaction_log):
         from caatmaster.services.sox_service import SoxService
 
-        result = SoxService().analyze_sod_conflicts(transaction_log, "missing_col", "action", [])
-        assert "sod_conflict_found" not in result.columns
+        with pytest.raises(ValueError):
+            SoxService().analyze_sod_conflicts(transaction_log, "missing_col", "action", [])
 
 
 class TestAnalyzeSodConflictsNWay:
@@ -127,11 +127,11 @@ class TestAccessReviewAnalysis:
         )
         assert result["access_review_flag"].to_list() == [True]
 
-    def test_missing_status_column_returns_df_unchanged(self, access_log):
+    def test_missing_status_column_raises(self, access_log):
         from caatmaster.services.sox_service import SoxService
 
-        result = SoxService().access_review_analysis(access_log, "does_not_exist")
-        assert "access_review_flag" not in result.columns
+        with pytest.raises(ValueError):
+            SoxService().access_review_analysis(access_log, "does_not_exist")
 
     def test_custom_terminated_values(self):
         from caatmaster.services.sox_service import SoxService

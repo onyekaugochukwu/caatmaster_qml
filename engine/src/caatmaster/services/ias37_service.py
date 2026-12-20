@@ -42,7 +42,7 @@ class IAS37Service:
         prior_col = mapping.get('prior_year')
         current_col = mapping.get('current_year')
         if not prior_col or not current_col or prior_col not in df.columns or current_col not in df.columns:
-            return df
+            raise ValueError("IAS 37: map the prior-year and current-year columns")
 
         df = df.with_columns(
             pl.when(pl.col(prior_col) != 0)

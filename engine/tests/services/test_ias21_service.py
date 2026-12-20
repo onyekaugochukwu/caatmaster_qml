@@ -58,9 +58,9 @@ class TestDetectFxRateDeviations:
         assert "ias21_fx_rate_flag" in result.columns
         assert "ias21_fx_amount_variance" not in result.columns
 
-    def test_missing_required_columns_returns_unchanged(self):
+    def test_missing_required_columns_raises(self):
         from caatmaster.services.ias21_service import IAS21Service
 
         df = pl.DataFrame({"booked": [1.10]})
-        result = IAS21Service().detect_fx_rate_deviations(df, {"booked_rate": "booked", "benchmark_rate": "missing"})
-        assert "ias21_rate_deviation_pct" not in result.columns
+        with pytest.raises(ValueError):
+            IAS21Service().detect_fx_rate_deviations(df, {"booked_rate": "booked", "benchmark_rate": "missing"})

@@ -68,7 +68,7 @@ class IAS12Service:
         years_col = mapping.get('utilization_years')
         required = [dta_col, rate_col, years_col]
         if not all(required) or not all(c in df.columns for c in required):
-            return df
+            raise ValueError("IAS 12: map the deferred tax balance, tax rate and utilisation years columns")
 
         df = df.with_columns(
             pl.when((pl.col(rate_col) != 0) & (pl.col(years_col) != 0))
@@ -83,6 +83,8 @@ class IAS12Service:
         elif benchmark_profit_value is not None:
             df = df.with_columns(pl.lit(float(benchmark_profit_value)).alias("ias12_benchmark_profit"))
         else:
+            # No benchmark: the required profit is still worth having on its
+            # own; there is simply nothing to compare it with, so no flag.
             return df
 
         df = df.with_columns(

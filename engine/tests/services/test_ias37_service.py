@@ -60,12 +60,12 @@ class TestDetectProvisionTrendBreaks:
         )
         assert tight_result["ias37_trend_break_flag"].to_list() == [True]
 
-    def test_missing_columns_returns_unchanged(self):
+    def test_missing_columns_raises(self):
         from caatmaster.services.ias37_service import IAS37Service
 
         df = pl.DataFrame({"prior": [1000.0]})
-        result = IAS37Service().detect_provision_trend_breaks(df, {"prior_year": "prior", "current_year": "missing"})
-        assert "ias37_yoy_change_pct" not in result.columns
+        with pytest.raises(ValueError):
+            IAS37Service().detect_provision_trend_breaks(df, {"prior_year": "prior", "current_year": "missing"})
 
 
 class TestCrossCheckLegalClaims:

@@ -112,7 +112,7 @@ class IAS36Service:
         """
         required = [carrying_value_col, discount_rate_col] + cash_flow_columns
         if not all(col in df.columns for col in required):
-            return df
+            raise ValueError(f"IAS 36: columns missing: {[c for c in required if c not in df.columns]}")
 
         carrying_values = df[carrying_value_col].to_list()
         discount_rates = df[discount_rate_col].to_list()

@@ -1282,6 +1282,23 @@ OPERATION_REGISTRY = {
         },
         "creates_columns": ["{output_column}", "{flag_column}"]
     },
+    "tb_integrity_check": {
+        "display_name": "Trial Balance Integrity",
+        "type": TransformationStepType.CALCULATE,
+        "category": "audit",
+        "description": "Checks the trial balance nets to zero (current and prior year, within a rounding "
+                       "tolerance), every account has a code and no code repeats. A failed check is a finding.",
+        "parameter_schema": {
+            "balance_column": {"type": "column", "required": False, "label": "Signed balance column (debit +, credit -)"},
+            "debit_column": {"type": "column", "required": False, "label": "Debit column (instead of a balance)"},
+            "credit_column": {"type": "column", "required": False, "label": "Credit column (instead of a balance)"},
+            "prior_balance_column": {"type": "column", "required": False, "label": "Prior-year balance column"},
+            "account_column": {"type": "column", "required": False, "label": "Account code column"},
+            "tolerance": {"type": "number", "required": False, "default": 0.5, "label": "Rounding tolerance",
+                          "min": 0},
+        },
+        "creates_columns": ["tb_account_issue_flag", "tb_account_issue"],
+    },
     "audit_gap_analysis": {
         "display_name": "Gap Analysis",
         "type": TransformationStepType.AUDIT_FLAG,
@@ -2151,3 +2168,30 @@ OPERATION_REGISTRY = {
         "returns_multiple_datasets": True  # Special flag for operations that create multiple datasets
     },
 }
+
+
+# Valid ranges for settings where a wrong scale silently changes the result
+# (e.g. a similarity threshold of 75 instead of 0.75 matches nothing). The
+# engine rejects out-of-range values before a step runs.
+_SETTING_RANGES = {
+    ("fuzzy_match_datasets", "threshold"): (0.0, 1.0, "0.8 means 80% similar"),
+    ("fuzzy_match_datasets", "max_matches_per_row"): (1, None, None),
+    ("sampling", "sample_size"): (1, None, None),
+    ("sampling", "percentage"): (0.0, 100.0, "10 means 10% of the rows"),
+    ("ifrs9_scenario_ecl", "variance_threshold_pct"): (0.0, None, None),
+    ("ifrs15_margin_cusum", "k_multiplier"): (0.0, None, None),
+    ("ifrs15_margin_cusum", "h_multiplier"): (0.0, None, None),
+    ("ifrs15_timing_gap", "threshold_days"): (0, None, None),
+    ("ifrs16_lease_liability", "threshold_bps"): (0.0, None, None),
+    ("ias2_nrv_writedown", "tolerance_pct"): (0.0, 100.0, None),
+    ("ias21_fx_rate_check", "tolerance_pct"): (0.0, 100.0, None),
+    ("ias37_provision_trend", "change_threshold_pct"): (0.0, None, None),
+    ("ias12_dta_recoverability", "flag_threshold_pct"): (0.0, None, None),
+    ("ias36_implied_growth_rate", "flag_threshold_pp"): (0.0, None, None),
+}
+for (_op, _key), (_lo, _hi, _hint) in _SETTING_RANGES.items():
+    _spec = OPERATION_REGISTRY.get(_op, {}).get("parameter_schema", {}).get(_key)
+    if _spec is not None:
+        _spec["min"], _spec["max"] = _lo, _hi
+        if _hint:
+            _spec["range_hint"] = _hint

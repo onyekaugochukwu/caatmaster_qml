@@ -28,6 +28,88 @@ def _resolve_col_shorthand(expr: str) -> str:
     return _BARE_COL_PATTERN.sub('pl.col(', expr)
 
 
+class StepInputError(ValueError):
+    """A step can't run on this data: a column it uses is missing, a setting
+    is out of range, or a {{parameter}} it refers to isn't defined. Raised
+    before the step runs, so a test never silently does nothing."""
+
+
+# Operations whose "mapping" setting maps a role ("payment", "exposure",
+# ...) to a column of the dataset; every mapped column must exist.
+ROLE_MAPPING_OPERATIONS = {
+    "ifrs9_staging", "ifrs9_scenario_ecl", "ifrs9_provision_matrix", "ifrs16_lease_liability",
+    "ias2_nrv_writedown", "ias21_fx_rate_check", "ias37_provision_trend", "ias12_dta_recoverability",
+    "financial_ratios",
+}
+_PARAM_REF = re.compile(r"^\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*$")
+
+
+def validate_step_inputs(df: pl.DataFrame, operation_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Check a step against the data it is about to run on, and resolve
+    {{parameter}} references in numeric settings. Returns the params to
+    use. Raises StepInputError naming the step and what is wrong."""
+    op = OPERATION_REGISTRY.get(operation_id) or {}
+    label = op.get("display_name", operation_id)
+    schema = op.get("parameter_schema", {}) or {}
+    project_params = params.get("_pipeline_parameters") or {}
+    out = dict(params)
+    problems: List[str] = []
+    missing: List[Tuple[str, str]] = []
+
+    def need(col: Any, what: str):
+        if isinstance(col, str) and col and col not in df.columns:
+            missing.append((what, col))
+
+    for key, spec in schema.items():
+        v = out.get(key)
+        t = spec.get("type")
+        what = spec.get("label", key)
+        # {{name}} in a numeric setting reads the project parameter.
+        if t in ("number", "float", "int", "integer") and isinstance(v, str):
+            m = _PARAM_REF.match(v)
+            if m:
+                name = m.group(1)
+                if name not in project_params:
+                    problems.append(f"{what} refers to {{{{{name}}}}}, which isn't a project parameter")
+                    continue
+                v = project_params[name]
+            try:
+                v = int(v) if t in ("int", "integer") else float(v)
+            except (TypeError, ValueError):
+                problems.append(f"{what} must be a number, got '{v}'")
+                continue
+            out[key] = v
+        if v is None or v == "" or v == [] or v == {}:
+            continue
+        if t == "column":
+            need(v, what)
+        elif t == "list[column]" and isinstance(v, (list, tuple)):
+            for c in v:
+                need(c, what)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            lo, hi = spec.get("min"), spec.get("max")
+            if lo is not None and v < lo or hi is not None and v > hi:
+                rng = f"between {lo} and {hi}" if lo is not None and hi is not None else (f"at least {lo}" if lo is not None else f"at most {hi}")
+                hint = f" ({spec['range_hint']})" if spec.get("range_hint") else ""
+                problems.append(f"{what} must be {rng}, got {v}{hint}")
+    if operation_id in ROLE_MAPPING_OPERATIONS and isinstance(out.get("mapping"), dict):
+        for role, col in out["mapping"].items():
+            need(col, f"mapping for '{role}'")
+    if missing:
+        cols = "; ".join(f"{what}: column '{col}' isn't in the data" for what, col in missing)
+        problems.insert(0, cols + f". Columns available: {', '.join(df.columns[:25])}" + ("…" if df.width > 25 else ""))
+    if problems:
+        raise StepInputError(f"{label} can't run: " + "; ".join(problems))
+    return out
+
+
+def blank_expr(col: "pl.Expr") -> "pl.Expr":
+    """True where a value is missing: null, empty text, or only spaces. A
+    test for "no description" or "no approver" must catch all three; an
+    empty string is just as missing as a null."""
+    return col.is_null() | (col.cast(pl.Utf8, strict=False).str.strip_chars() == "").fill_null(True)
+
+
 class DataProcessor:
     """
     A stateless processor that executes individual data transformation operations.
@@ -83,9 +165,14 @@ class DataProcessor:
 
         mapped_params = {}
         for key, value in params.items():
-            # Try to map key via aliases
-            mapped_key = alias_map.get(key, key)
-            if mapped_key in param_names:
+            # The method's own name for a setting wins; the alias is only
+            # for methods that use the short form (output_col). Taking the
+            # alias first silently dropped settings like output_column.
+            if key in param_names:
+                mapped_key = key
+            else:
+                mapped_key = alias_map.get(key, key)
+            if mapped_key in param_names and mapped_key not in mapped_params:
                 mapped_params[mapped_key] = value
             # If key not in param_names, drop it (e.g., 'operation')
 
@@ -115,6 +202,10 @@ class DataProcessor:
             raise ValueError(f"Unknown operation_id: {operation_id}")
 
         op_type = op_info['type']
+
+        # Fail loudly before running: every column this step uses must be
+        # in the data, and every setting in range (see validate_step_inputs).
+        params = validate_step_inputs(df, operation_id, params)
 
         # Generate output column name(s) from the source column
         column = params.get('column')
@@ -437,7 +528,9 @@ class DataProcessor:
         elif operation_id == 'audit_duplicate_detection':
             return self._call_mapped_method(self.audit_duplicate_detection, df, params)
         elif operation_id == 'audit_gap_analysis':
-            return self._call_mapped_method(self.audit_gap_analysis, df, params)
+            return self._call_mapped_method(self.audit_gap_analysis, df, params, metrics_sink=params.get('_metrics_sink'))
+        elif operation_id == 'tb_integrity_check':
+            return self._call_mapped_method(self.tb_integrity_check, df, params, metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'audit_sequence_check':
             return self._call_mapped_method(self.audit_sequence_check, df, params)
         elif operation_id == 'audit_outlier_detection':
@@ -2566,44 +2659,93 @@ class DataProcessor:
             (pl.len().over(columns) > 1).alias(flag_col),
         ])
 
-    def audit_gap_analysis(self, df: pl.DataFrame, id_column: str, output_col: str,
-                          missing_count_col: str, **kwargs) -> pl.DataFrame:
-        """Detect gaps in sequential ID column"""
-        # Sort by ID and detect gaps
-        ids = df[id_column].to_numpy()
-        is_sorted = np.all(ids[:-1] <= ids[1:])
+    def audit_gap_analysis(self, df: pl.DataFrame, id_column: str, output_col: str = "is_missing_sequence",
+                           missing_count_col: str = "gaps_after_this", metrics_sink: Dict[str, Any] = None,
+                           **kwargs) -> pl.DataFrame:
+        """Gaps in a numbering sequence (invoices, cheques, journal entries).
 
-        if not is_sorted:
-            # Sort indices
-            sorted_idx = np.argsort(ids)
-            ids = ids[sorted_idx]
+        Numbers may carry a prefix ("INV-01033", "CHQ/2026/0007"): the
+        trailing digits are the sequence and the text before them names the
+        series, so each prefix is checked on its own. Rows come back in
+        their original order; the row just before each gap is flagged with
+        how many numbers are missing after it. The missing ranges are
+        listed in the step's metrics. IDs with no trailing number can't be
+        sequenced and are left unflagged (and counted)."""
+        s = df[id_column]
+        work = df.select(pl.int_range(pl.len()).alias("_row"))
+        if s.dtype.is_integer():
+            work = work.with_columns(pl.lit("").alias("_prefix"), s.cast(pl.Int64).alias("_num"))
+        elif s.dtype.is_float():
+            work = work.with_columns(pl.lit("").alias("_prefix"), s.cast(pl.Int64, strict=False).alias("_num"))
+        else:
+            txt = s.cast(pl.Utf8).str.strip_chars()
+            work = work.with_columns(
+                txt.str.extract(r"^(.*?)(\d+)$", 1).alias("_prefix"),
+                txt.str.extract(r"^(.*?)(\d+)$", 2).cast(pl.Int64, strict=False).alias("_num"),
+            )
+        seq = (work.filter(pl.col("_num").is_not_null())
+               .sort(["_prefix", "_num", "_row"])
+               .with_columns(pl.col("_num").shift(-1).over("_prefix").alias("_next"))
+               .with_columns(((pl.col("_next") - pl.col("_num") - 1).clip(lower_bound=0).fill_null(0)).alias("_gap")))
+        # A duplicated number appears twice; only its last copy may carry the gap.
+        seq = seq.with_columns(pl.when(pl.col("_next") == pl.col("_num")).then(0).otherwise(pl.col("_gap")).alias("_gap"))
+        gaps = work.join(seq.select("_row", "_gap"), on="_row", how="left").sort("_row")["_gap"]
+        if metrics_sink is not None:
+            ranges = (seq.filter(pl.col("_gap") > 0)
+                      .select("_prefix", (pl.col("_num") + 1).alias("from"), (pl.col("_next") - 1).alias("to"), "_gap"))
+            metrics_sink["gaps"] = {
+                "missing_numbers": int(ranges["_gap"].sum() or 0),
+                "ranges": [{"prefix": r["_prefix"], "from": r["from"], "to": r["to"], "count": r["_gap"]}
+                           for r in ranges.head(200).to_dicts()],
+                "unsequenced_ids": int(work["_num"].null_count() - s.null_count()),
+                "series": int(seq["_prefix"].n_unique()) if seq.height else 0,
+            }
+        return df.with_columns(
+            (gaps.fill_null(0) > 0).alias(output_col),
+            gaps.cast(pl.Int64).alias(missing_count_col),
+        )
 
-        # Detect gaps
-        is_missing = np.zeros(len(ids), dtype=bool)
-        gaps_after = np.zeros(len(ids), dtype=int)
-
-        if len(ids) > 1:
-            for i in range(len(ids) - 1):
-                expected_diff = ids[i + 1] - ids[i]
-                if expected_diff > 1:
-                    # Mark current as having gap after
-                    is_missing[i] = True
-                    gaps_after[i] = expected_diff - 1
-
-        # If not sorted, map back to original order
-        if not is_sorted:
-            is_missing_orig = np.zeros(len(ids), dtype=bool)
-            gaps_after_orig = np.zeros(len(ids), dtype=int)
-            for orig_idx, sorted_i in enumerate(sorted_idx):
-                is_missing_orig[orig_idx] = is_missing[sorted_i]
-                gaps_after_orig[orig_idx] = gaps_after[sorted_i]
-            is_missing = is_missing_orig
-            gaps_after = gaps_after_orig
-
-        return df.with_columns([
-            pl.Series(name=output_col, values=is_missing),
-            pl.Series(name=missing_count_col, values=gaps_after)
-        ])
+    def tb_integrity_check(self, df: pl.DataFrame, balance_column: str = None, debit_column: str = None,
+                           credit_column: str = None, prior_balance_column: str = None,
+                           account_column: str = None, tolerance: float = 0.5,
+                           metrics_sink: Dict[str, Any] = None) -> pl.DataFrame:
+        """Trial balance integrity: the balances net to zero (current and,
+        if given, prior year), within a rounding tolerance; every account
+        has a code; no account code appears twice. Row-level problems are
+        flagged in tb_account_issue_flag; the whole-balance checks are
+        reported as checks, which become findings when they fail."""
+        if balance_column:
+            cy = pl.col(balance_column).cast(pl.Float64, strict=False).fill_null(0)
+        elif debit_column and credit_column:
+            cy = (pl.col(debit_column).cast(pl.Float64, strict=False).fill_null(0)
+                  - pl.col(credit_column).cast(pl.Float64, strict=False).fill_null(0))
+        else:
+            raise ValueError("Trial balance check: give a signed balance column, or debit and credit columns")
+        checks = []
+        net = float(df.select(cy.sum()).item() or 0.0)
+        checks.append({"name": "Trial balance nets to zero (current year)", "passed": abs(net) <= tolerance,
+                       "detail": f"nets to {net:,.2f}" + ("" if abs(net) <= tolerance else f"; tolerance {tolerance:,.2f}")})
+        if prior_balance_column:
+            pnet = float(df.select(pl.col(prior_balance_column).cast(pl.Float64, strict=False).fill_null(0).sum()).item() or 0.0)
+            checks.append({"name": "Trial balance nets to zero (prior year)", "passed": abs(pnet) <= tolerance,
+                           "detail": f"nets to {pnet:,.2f}"})
+        issue = pl.lit(False)
+        reason = pl.lit(None, dtype=pl.Utf8)
+        if account_column:
+            acct = pl.col(account_column).cast(pl.Utf8).str.strip_chars()
+            missing = blank_expr(pl.col(account_column))
+            dup = acct.is_duplicated() & ~missing
+            issue = missing | dup
+            reason = (pl.when(missing).then(pl.lit("no account code"))
+                      .when(dup).then(pl.lit("account code appears more than once")).otherwise(None))
+            n_missing = int(df.select(missing.sum()).item())
+            n_dup = int(df.select(dup.sum()).item())
+            checks.append({"name": "Every account has a code", "passed": n_missing == 0, "detail": f"{n_missing:,} without a code"})
+            checks.append({"name": "No account code repeated", "passed": n_dup == 0, "detail": f"{n_dup:,} rows share a code"})
+        if metrics_sink is not None:
+            metrics_sink["checks"] = checks
+            metrics_sink["tb_net"] = net
+        return df.with_columns(issue.alias("tb_account_issue_flag"), reason.alias("tb_account_issue"))
 
     def audit_sequence_check(self, df: pl.DataFrame, column: str, ascending: bool = True,
                             output_col: str = None) -> pl.DataFrame:
@@ -3221,9 +3363,9 @@ class DataProcessor:
         elif operator == "ends_with":
             expr = col.str.ends_with(value)
         elif operator == "is_null":
-            expr = col.is_null()
+            expr = blank_expr(col)
         elif operator == "is_not_null":
-            expr = col.is_not_null()
+            expr = ~blank_expr(col)
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
@@ -3491,8 +3633,11 @@ class DataProcessor:
         mapping dict is the params of this step, not a black box, exactly
         like every other AI-assisted step in this app."""
         output_column = output_column or column
+        # A value the mapping doesn't mention keeps its original value unless
+        # a default is given: never turn unmapped values into blanks silently.
+        fallback = pl.lit(default) if default is not None else pl.col(column).cast(pl.Utf8)
         return df.with_columns(
-            pl.col(column).cast(pl.Utf8).replace_strict(mapping, default=default).alias(output_column)
+            pl.col(column).cast(pl.Utf8).replace_strict(mapping, default=fallback).alias(output_column)
         )
 
     def split_sheet(self, df: pl.DataFrame, column: str) -> List[tuple]:
@@ -3883,9 +4028,9 @@ class DataProcessor:
             elif operator == "ends_with":
                 exprs.append(col.cast(pl.Utf8).str.ends_with(str(value)))
             elif operator == "is_null":
-                exprs.append(col.is_null())
+                exprs.append(blank_expr(col))
             elif operator == "is_not_null":
-                exprs.append(col.is_not_null())
+                exprs.append(~blank_expr(col))
             elif operator == "in_list":
                 items = [v.strip() for v in str(value).split(",") if v.strip()]
                 exprs.append(col.cast(pl.Utf8).is_in(items))
@@ -3922,7 +4067,7 @@ class DataProcessor:
         col_expr = pl.col(column).cast(pl.Utf8, strict=False)
         mask = col_expr.is_in(allowed_values)
         if allow_blank:
-            mask = mask | col_expr.is_null()
+            mask = mask | blank_expr(pl.col(column))
         return df.filter(mask)
 
     def flag_rows(self, df: pl.DataFrame, conditions: list, combine_operator: str = "AND",
@@ -5471,9 +5616,9 @@ class LegacyDataProcessor:
         elif operator == 'ends_with':
             return df.filter(pl.col(column).str.ends_with(str(value)))
         elif operator == 'is_null':
-            return df.filter(pl.col(column).is_null())
+            return df.filter(blank_expr(pl.col(column)))
         elif operator == 'is_not_null':
-            return df.filter(pl.col(column).is_not_null())
+            return df.filter(~blank_expr(pl.col(column)))
         elif operator == 'in':
             return df.filter(pl.col(column).is_in(value))
         else:
@@ -5642,9 +5787,9 @@ class LegacyDataProcessor:
         elif operator == "ends_with":
             expr = col.str.ends_with(value)
         elif operator == "is_null":
-            expr = col.is_null()
+            expr = blank_expr(col)
         elif operator == "is_not_null":
-            expr = col.is_not_null()
+            expr = ~blank_expr(col)
         else:
             raise ValueError(f"Unknown operator: {operator}")
 
