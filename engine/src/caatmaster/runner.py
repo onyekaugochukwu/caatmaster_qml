@@ -207,6 +207,12 @@ def run_workflow(workflow: str | Path | Dict[str, Any], *, inputs: Optional[Dict
         "ai": {}, "warnings": [],
     }
     out = Path(out_dir) if out_dir else Path.cwd() / "caatmaster-runs" / run_id
+    # The findings register outlives each run: in a reused output folder it
+    # sits there; otherwise beside the run folders. Not a run output, so
+    # clearing a previous run never removes it.
+    reg_file = os.environ.get("CAATMASTER_FINDINGS_REGISTER") if use_env else None
+    manifest["findings_register"] = {"file": str(Path(reg_file) if reg_file else
+                                                 (out if out_dir else out.parent) / "findings-register.json")}
     exit_code, message = EXIT_FAILED, ""
     try:
         out.mkdir(parents=True, exist_ok=True)
@@ -459,6 +465,29 @@ def _run(workflow, inputs, params, out: Path, input_dir, ai_allowed, use_env, ma
                                      "count": f["count"], "total": f["total"], "limit": limit, "over_limit": over,
                                      "detail": f.get("detail", "")})
     say(f"Findings: {len(found)} ({sum(1 for x in manifest['findings'] if x['over_limit'])} over limit)")
+    # The register carries each finding across runs: new, reopened, still
+    # raised, no longer raised; and the open items with owner and due date.
+    from caatmaster.core import findings_register as fr
+    reg_path = Path(manifest["findings_register"]["file"])
+    if reg_path.exists():
+        try:
+            saved = json.loads(reg_path.read_text(encoding="utf-8"))
+            project.findings_register = {**(getattr(project, "findings_register", None) or {}), **(saved.get("entries") or {})}
+        except Exception as e:
+            manifest["warnings"].append(f"The findings register {reg_path} couldn't be read ({e}); starting a new one")
+    reg = fr.sync(project, found, run_label=manifest["run"]["id"])
+    open_items = [r for r in fr.rows(project) if r["status"] in ("Open", "In progress")]
+    manifest["findings_register"].update({k: len(v) for k, v in reg.items()})
+    manifest["findings_register"]["open"] = len(open_items)
+    manifest["findings_register"]["overdue"] = [r["finding"] for r in open_items if r["overdue"]]
+    try:
+        reg_path.parent.mkdir(parents=True, exist_ok=True)
+        reg_path.write_text(json.dumps({"project": project.name, "updated": manifest["run"]["id"],
+                                        "entries": project.findings_register}, indent=2, default=str), encoding="utf-8")
+    except Exception as e:
+        manifest["warnings"].append(f"The findings register couldn't be saved to {reg_path}: {e}")
+    if reg["new"] or reg["reopened"]:
+        say(f"Findings register: {len(reg['new'])} new, {len(reg['reopened'])} reopened, {len(open_items)} open")
 
     # ---- outputs
     written = manifest["outputs"]

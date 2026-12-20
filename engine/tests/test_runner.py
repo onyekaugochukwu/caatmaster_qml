@@ -179,3 +179,20 @@ def test_invalid_workflow_file(tmp_path):
     f.write_text("{not json")
     r = run_workflow(f, out_dir=tmp_path / "o", use_env=False)
     assert r.exit_code == 2 and "not a valid workflow" in r.manifest["run"]["message"]
+
+
+def test_findings_register_carries_across_runs(ex, tmp_path, monkeypatch):
+    import json
+    monkeypatch.delenv("CAATMASTER_FINDINGS_REGISTER", raising=False)
+    out = tmp_path / "out"
+    r1 = run(ex, "12", out_dir=out)
+    reg_file = out / "findings-register.json"
+    assert reg_file.exists() and r1.manifest["findings_register"]["new"] >= 1
+    entries = json.loads(reg_file.read_text())["entries"]
+    key = next(iter(entries))
+    entries[key]["owner"] = "AP manager"                      # the auditor's follow-up
+    reg_file.write_text(json.dumps({"entries": entries}))
+    r2 = run(ex, "12", out_dir=out)                          # same folder: register kept, not cleared
+    assert r2.manifest["findings_register"]["new"] == 0
+    assert json.loads(reg_file.read_text())["entries"][key]["owner"] == "AP manager"
+    assert len(json.loads(reg_file.read_text())["entries"][key]["history"]) == 2

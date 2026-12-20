@@ -1449,6 +1449,11 @@ OPERATION_REGISTRY = {
             "account_column": {"type": "column", "required": False, "label": "Account code column"},
             "tolerance": {"type": "number", "required": False, "default": 0.5, "label": "Rounding tolerance",
                           "min": 0},
+            "retained_earnings_accounts": {"type": "list[str]", "required": False,
+                                           "label": "Retained earnings accounts (for the roll-forward)"},
+            "profit_and_loss_prefixes": {"type": "list[str]", "required": False,
+                                         "label": "Profit and loss account codes start with (e.g. 4, 5, 6, 7, 8)"},
+            "dividend_accounts": {"type": "list[str]", "required": False, "label": "Dividend accounts"},
         },
         "creates_columns": ["tb_account_issue_flag", "tb_account_issue"],
     },
@@ -2326,6 +2331,133 @@ OPERATION_REGISTRY = {
 # Valid ranges for settings where a wrong scale silently changes the result
 # (e.g. a similarity threshold of 75 instead of 0.75 matches nothing). The
 # engine rejects out-of-range values before a step runs.
+# Rule libraries, one step each (generated from core.compliance_rule_library).
+from caatmaster.core.compliance_rule_library import registry_entries as _rule_library_entries
+OPERATION_REGISTRY.update(_rule_library_entries(TransformationStepType.CALCULATE))
+
+OPERATION_REGISTRY.update({
+    "altman_z_score": {
+        "display_name": "Altman Z-score (going concern)",
+        "description": "Z-score from working capital, retained earnings, EBIT, equity and revenue over total assets. "
+                       "Private-company Z' uses book equity; the public model uses market value of equity. "
+                       "Scores in the distress zone are flagged as a going-concern indicator (ISA 570).",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "creates_columns": ["altman_z_score", "z_score_zone", "z_score_basis", "going_concern_indicator"],
+        "parameter_schema": {
+            "mapping": {"type": "dict", "required": True, "label": "Column mapping"},
+            "model": {"type": "string", "required": True, "label": "Model", "options": ["private", "public"], "default": "private"},
+        },
+        "requires_specific_dialog": True,
+    },
+    "vertical_analysis": {
+        "display_name": "Vertical analysis (common size)",
+        "description": "Each chosen column as a % of a base column, such as revenue or total assets.",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "creates_columns": [],
+        "parameter_schema": {
+            "base_column": {"type": "column", "required": True, "label": "Base (100%)"},
+            "columns": {"type": "list[column]", "required": True, "label": "Columns to express as %"},
+        },
+    },
+    "horizontal_analysis": {
+        "display_name": "Horizontal analysis (period on period)",
+        "description": "% change in each chosen column from the previous period, rows ordered by the period column.",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "creates_columns": [],
+        "parameter_schema": {
+            "period_column": {"type": "column", "required": True, "label": "Period"},
+            "columns": {"type": "list[column]", "required": True, "label": "Columns to compare"},
+        },
+    },
+})
+
+OPERATION_REGISTRY.update({
+    "sox_control_evaluation": {
+        "display_name": "SOX control evaluation (RCM)",
+        "description": "On a risk and control matrix with test results: required sample by frequency, operating "
+                       "effectiveness, and each deficiency classed as a deficiency, significant deficiency or material "
+                       "weakness from its potential misstatement and likelihood, individually and in aggregate per account.",
+        "type": TransformationStepType.CALCULATE, "category": "audit",
+        "creates_columns": ["sox_required_sample", "sox_conclusion", "sox_deficiency_level", "sox_aggregate_level",
+                            "sox_rationale", "sox_attention_flag"],
+        "parameter_schema": {
+            "mapping": {"type": "dict", "required": True, "label": "Column mapping"},
+            "materiality": {"type": "number", "required": True, "label": "Materiality", "default": "{{materiality}}", "min": 0},
+            "significant_threshold": {"type": "number", "required": True, "label": "Significant deficiency from",
+                                      "default": "{{performance_materiality}}", "min": 0},
+            "sample_sizes": {"type": "dict", "required": False, "label": "Required sample by frequency"},
+        },
+        "requires_specific_dialog": True,
+    },
+    "isa505_confirmations": {
+        "display_name": "External confirmations (ISA 505)",
+        "description": "Tracks each confirmation request: status, differences, reconciling items, exceptions, chasers and "
+                       "coverage. Optionally fills a request letter per party for mail merge.",
+        "type": TransformationStepType.CALCULATE, "category": "audit",
+        "creates_columns": ["conf_status", "conf_difference", "conf_unexplained_difference", "conf_days",
+                            "conf_attention_flag", "conf_request"],
+        "parameter_schema": {
+            "mapping": {"type": "dict", "required": True, "label": "Column mapping"},
+            "as_of_date": {"type": "string", "required": False, "label": "Status as at (YYYY-MM-DD, blank = today)"},
+            "chase_after_days": {"type": "number", "required": False, "default": 14, "min": 0, "label": "Chase after days"},
+            "tolerance": {"type": "number", "required": False, "default": 0.5, "min": 0, "label": "Difference tolerance"},
+            "population_total": {"type": "number", "required": False, "label": "Population balance (for coverage)"},
+            "letter_template": {"type": "text", "required": False, "label": "Request letter ({party}, {balance}, {date})"},
+        },
+        "requires_specific_dialog": True,
+    },
+    "isa550_related_parties": {
+        "display_name": "Related party transactions (ISA 550)",
+        "description": "Finds transactions with parties on the related party list, by identifier or by name after "
+                       "removing case, punctuation and legal suffixes. Exact rules only.",
+        "type": TransformationStepType.CALCULATE, "category": "audit",
+        "creates_columns": ["rp_match", "rp_party", "rp_relationship", "rp_match_basis"],
+        "parameter_schema": {
+            "name_column": {"type": "column", "required": True, "label": "Counterparty name"},
+            "identifier_column": {"type": "column", "required": False, "label": "Counterparty identifier (tax ID, bank account)"},
+            "amount_column": {"type": "column", "required": False, "label": "Amount"},
+            "parties": {"type": "list[dict]", "required": True, "label": "Related party list"},
+        },
+    },
+    "isa560_subsequent_events": {
+        "display_name": "Subsequent events review (ISA 560)",
+        "description": "Flags transactions after the year end, up to the review date, above a threshold or mentioning "
+                       "keywords such as credit note, settlement or impairment; marks those relating to pre-year-end dates.",
+        "type": TransformationStepType.CALCULATE, "category": "audit",
+        "creates_columns": ["se_in_review_period", "se_flag", "se_reason", "se_indicator"],
+        "parameter_schema": {
+            "date_column": {"type": "column", "required": True, "label": "Transaction date"},
+            "year_end": {"type": "string", "required": True, "label": "Year end (YYYY-MM-DD)"},
+            "review_to": {"type": "string", "required": True, "label": "Review to (YYYY-MM-DD)"},
+            "amount_column": {"type": "column", "required": False, "label": "Amount"},
+            "threshold": {"type": "number", "required": False, "label": "Amount threshold", "default": "{{performance_materiality}}", "min": 0},
+            "description_column": {"type": "column", "required": False, "label": "Description (for keywords)"},
+            "keywords": {"type": "list[str]", "required": False, "label": "Keywords"},
+            "related_date_column": {"type": "column", "required": False, "label": "Related date (e.g. original invoice date)"},
+        },
+    },
+    "isa600_group_scoping": {
+        "display_name": "Group audit scoping (ISA 600)",
+        "description": "Each component's share of group measures, significant components, coverage of the components in "
+                       "scope (proposing more until the target is met) and component materiality.",
+        "type": TransformationStepType.CALCULATE, "category": "audit",
+        "creates_columns": ["component_scope", "component_materiality"],
+        "parameter_schema": {
+            "component_column": {"type": "column", "required": True, "label": "Component"},
+            "measure_columns": {"type": "list[column]", "required": True, "label": "Measures (revenue, assets, PBT)"},
+            "group_materiality": {"type": "number", "required": True, "label": "Group materiality", "default": "{{materiality}}", "min": 0},
+            "significance_pct": {"type": "number", "required": False, "default": 15, "min": 0, "max": 100, "label": "Significant from % of group"},
+            "coverage_target_pct": {"type": "number", "required": False, "default": 70, "min": 0, "max": 100, "label": "Coverage target %"},
+            "component_materiality_pct": {"type": "number", "required": False, "default": 60, "min": 0, "max": 100,
+                                          "label": "Component materiality % of group"},
+            "scoped_in_column": {"type": "column", "required": False, "label": "Also in scope (yes/no column)"},
+        },
+    },
+})
+
 _SETTING_RANGES = {
     ("fuzzy_match_datasets", "threshold"): (0.0, 1.0, "0.8 means 80% similar"),
     ("fuzzy_match_datasets", "max_matches_per_row"): (1, None, None),

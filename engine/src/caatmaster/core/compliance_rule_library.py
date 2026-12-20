@@ -398,3 +398,98 @@ def apply_library(df, library_id: str, mapping: Dict[str, str],
             result = generator.compute_rule_violation(df, translation)
         results.append({"rule": rule, "result": result})
     return results
+
+
+# =============================================================================
+# Rule libraries as pipeline steps
+# =============================================================================
+
+def op_id(library_id: str) -> str:
+    return f"rules_{library_id}"
+
+
+def run_library_step(df, library_id: str, mapping: Dict[str, str], params: Optional[Dict[str, Any]] = None,
+                     metrics_sink: Optional[Dict[str, Any]] = None):
+    """Run a library as one step: a flag column per rule (rule_<id>), plus
+    rule_hits (how many rules a row breaks) and rule_detail (which). A rule
+    whose fields aren't mapped is reported as not run - a failed check -
+    never skipped silently."""
+    import polars as pl
+    lib = get_library(library_id)
+    mapping = {k: v for k, v in (mapping or {}).items() if v}
+    bad = [f"{k} -> {v}" for k, v in mapping.items() if v not in df.columns]
+    if bad:
+        raise ValueError(f"{lib['display_name']}: mapped columns aren't in the data: " + "; ".join(bad))
+    results = apply_library(df, library_id, mapping, params)
+    cols, checks, summary = [], [], []
+    for r in results:
+        rule, res = r["rule"], r["result"]
+        name = f"rule_{rule['id']}"
+        if res.get("computable") and res.get("mask") is not None:
+            mask = res["mask"].fill_null(False).alias(name)
+            cols.append(mask)
+            n = int(mask.sum())
+            checks.append({"name": f"{rule['name']} ({rule.get('citation', '')})".replace(" ()", ""),
+                           "passed": n == 0, "detail": f"{n:,} of {len(df):,} rows"
+                           + (f", {res.get('affected_amount', 0):,.2f}" if res.get("affected_amount") else "")})
+            summary.append({"rule": rule["id"], "name": rule["name"], "severity": rule.get("severity"), "hits": n,
+                            "amount": float(res.get("affected_amount") or 0)})
+        else:
+            cols.append(pl.Series(name, [None] * len(df), dtype=pl.Boolean))
+            checks.append({"name": f"{rule['name']}: not run", "passed": False,
+                           "detail": res.get("reason") or "map its fields to run it"})
+            summary.append({"rule": rule["id"], "name": rule["name"], "severity": rule.get("severity"), "hits": None,
+                            "not_run": res.get("reason")})
+    if not any(x.get("hits") is not None for x in summary):
+        raise ValueError(f"{lib['display_name']}: no rule can run with this mapping. "
+                         + "; ".join(f"{x['name']}: {x.get('not_run')}" for x in summary))
+    out = df.with_columns(cols)
+    names = [c.name for c in cols]
+    labels = {f"rule_{r['rule']['id']}": r["rule"]["name"] for r in results}
+    out = out.with_columns(pl.sum_horizontal([pl.col(n).fill_null(False).cast(pl.Int32) for n in names]).alias("rule_hits"),
+                           pl.concat_str([pl.when(pl.col(n).fill_null(False)).then(pl.lit(labels[n])).otherwise(None)
+                                          for n in names], separator="; ", ignore_nulls=True).alias("rule_detail"))
+    out = out.with_columns(pl.when(pl.col("rule_detail") == "").then(None).otherwise(pl.col("rule_detail")).alias("rule_detail"))
+    if metrics_sink is not None:
+        metrics_sink["checks"] = checks
+        metrics_sink["rules"] = summary
+    return out
+
+
+def registry_entries(calculate_type) -> Dict[str, Dict[str, Any]]:
+    """One operation per library, for the operation registry."""
+
+    out = {}
+    for lib_id, lib in RULE_LIBRARIES.items():
+        spec = get_field_specs(lib_id)
+        schema = {"mapping": {"type": "dict", "required": True, "label": "Column mapping"}}
+        if spec["params"]:
+            schema["params"] = {"type": "dict", "required": False, "label": "Thresholds"}
+        out[op_id(lib_id)] = {
+            "display_name": lib["display_name"],
+            "description": lib["description"] + f" {len(lib['rules'])} rules; each becomes a flag column.",
+            "type": calculate_type,
+            "category": "audit",
+            "creates_columns": [f"rule_{r['id']}" for r in lib["rules"]] + ["rule_hits", "rule_detail"],
+            "parameter_schema": schema,
+            "requires_specific_dialog": True,
+        }
+    return out
+
+
+def wizard_specs() -> Dict[str, Dict[str, Any]]:
+    """Mapping form for each library operation."""
+    out = {}
+    for lib_id, lib in RULE_LIBRARIES.items():
+        spec = get_field_specs(lib_id)
+        roles = [{"key": k, "label": d, "required": False, "type": "num" if k == "amount" else "text", "help": ""}
+                 for k, d in {**spec["required_fields"], **spec["optional_fields"]}.items()]
+        fields = {"mapping": {"kind": "roles", "label": "Column mapping", "roles": roles,
+                              "help": "A rule whose fields aren't mapped is reported as not run"}}
+        num = spec["params"]
+        if spec["params"]:
+            fields["params"] = {"kind": "numbermap", "label": "Thresholds", "required": False,
+                                "items": [{"key": k, "label": v["label"], "default": v.get("default")} for k, v in num.items()]}
+        out[op_id(lib_id)] = {"intro": f"{lib['framework']}: " + "; ".join(r["name"] for r in lib["rules"]) + ".",
+                              "fields": fields}
+    return out

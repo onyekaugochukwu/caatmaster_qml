@@ -274,6 +274,12 @@ class Backend(VizMixin):
         from caatmaster.core.recent_projects import add_recent
         from caatmaster.core.session_state import set_active_project
         try:
+            # Saving records this session's findings in the register (first
+            # and last seen, counts), as a headless run does.
+            from . import reports
+            from caatmaster.core import findings_register as fr
+            fr.sync(self.project, reports.findings(self.project, self.dataset.id if self.dataset else "", self._frame),
+                    run_label="app")
             save_caat(self.project, path, active_dataset_id=self.dataset.id if self.dataset else None)
             self.project_path = path
             self._dirty = False
@@ -1039,8 +1045,33 @@ class Backend(VizMixin):
 
     @Property("QVariantList", notify=datasetChanged)
     def findings(self):
+        """Findings raised now, joined with the findings register (status,
+        owner, response, due date), then register items no longer raised."""
         from . import reports
-        return reports.findings(self.project, self.dataset.id if self.dataset else "", self._frame)
+        from caatmaster.core import findings_register as fr
+        raw = reports.findings(self.project, self.dataset.id if self.dataset else "", self._frame)
+        return fr.merge(self.project, raw) if self.project else raw
+
+    @Property("QVariantList", constant=True)
+    def findingStatuses(self):
+        from caatmaster.core.findings_register import STATUSES
+        return STATUSES
+
+    @Slot(str, str, "QVariant", result=str)
+    def updateFinding(self, key: str, field: str, value):
+        """Set status, owner, response, due date, severity, notes or
+        communicate on a finding. Returns "" or the error."""
+        from caatmaster.core import findings_register as fr
+        if not self.project:
+            return "Open a project first"
+        current = next((f for f in self.findings if f.get("key") == key), None)
+        try:
+            fr.update(self.project, key, field, value, finding=current if current and current.get("raised") else None)
+        except ValueError as e:
+            return str(e)
+        self._mark_dirty()
+        self.datasetChanged.emit()
+        return ""
 
     @Slot(str, str)
     def showFindingRows(self, ds_id: str, column: str):

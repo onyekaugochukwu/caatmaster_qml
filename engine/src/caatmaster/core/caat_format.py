@@ -147,6 +147,7 @@ def _project_meta(project: Project) -> Dict[str, Any]:
         "objectives": project.objectives,
         "metadata": project.metadata,
         "parameters": project.parameters,
+        "findings_register": getattr(project, "findings_register", {}) or {},
     }
 
 

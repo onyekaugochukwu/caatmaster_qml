@@ -17,7 +17,7 @@ from .ai import AiMixin
 from . import reports
 
 SECTIONS = [("overview", "Engagement overview"), ("datasets", "Datasets and sources"), ("trail", "Audit trail"),
-            ("tests", "Test results"), ("findings", "Findings"), ("charts", "Charts")]
+            ("tests", "Test results"), ("findings", "Findings"), ("register", "Findings register"), ("charts", "Charts")]
 
 
 class ReportsMixin(AiMixin):

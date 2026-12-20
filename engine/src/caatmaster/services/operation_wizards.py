@@ -90,6 +90,50 @@ SPECS = {
                 {"key": "base", "label": "Base", "default": 0.5}, {"key": "upside", "label": "Upside", "default": 0.25},
                 {"key": "downside", "label": "Downside", "default": 0.25}]},
         }},
+    "sox_control_evaluation": {
+        "intro": "One row per control from your risk and control matrix, with its test results. Deficiencies are classed "
+                 "from the potential misstatement and likelihood you assessed; the rule used is written beside each control.",
+        "fields": {
+            "mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+                R("control_id", "Control ID", "text"), R("frequency", "Frequency", "text",
+                  help="annual, quarterly, monthly, weekly, daily, multiple daily, recurring"),
+                R("tested", "Items tested"), R("deviations", "Deviations found"),
+                R("design_effective", "Design effective (yes/no)", "text", required=False),
+                R("automated", "Automated control (yes/no)", "text", required=False, help="Tested once, with effective ITGCs"),
+                R("potential_misstatement", "Potential misstatement", required=False),
+                R("likelihood", "Likelihood", "text", required=False, help="remote, reasonably possible or probable"),
+                R("compensating_control", "Effective compensating control (yes/no)", "text", required=False),
+                R("group", "Account or assertion (for aggregation)", "text", required=False)]},
+            "sample_sizes": {"kind": "numbermap", "label": "Required sample by frequency", "required": False, "items": [
+                {"key": k, "label": k.capitalize(), "default": v} for k, v in
+                (("annual", 1), ("quarterly", 2), ("monthly", 2), ("weekly", 5), ("daily", 20), ("multiple daily", 25), ("recurring", 25))]},
+        }},
+    "isa505_confirmations": {
+        "intro": "One row per confirmation request. Statuses update as replies come in; differences net of reconciling items "
+                 "that remain are exceptions.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("party", "Party", "text"), R("book_balance", "Balance per books"),
+            R("confirmed_amount", "Confirmed amount", required=False),
+            R("sent_date", "Date sent", "date", required=False), R("response_date", "Date of reply", "date", required=False),
+            R("reconciling_items", "Reconciling items (explained)", required=False),
+            R("alternative_procedures_amount", "Verified by alternative procedures", required=False)]}}},
+    "isa550_related_parties": {
+        "intro": "List the related parties management gave you (and any you found). Transactions are matched on the identifier, "
+                 "or on the name without case, punctuation and suffixes such as Ltd or Plc.",
+        "fields": {"parties": {"kind": "table", "required": True, "label": "Related party list",
+                               "columns": [{"k": "name", "kind": "text", "w": 0.4, "ph": "Name"},
+                                           {"k": "identifier", "kind": "text", "w": 0.3, "ph": "Tax ID / account"},
+                                           {"k": "relationship", "kind": "text", "w": 0.3, "ph": "Relationship"}],
+                               "blank": {"name": "", "identifier": "", "relationship": ""}, "default": []}}},
+    "altman_z_score": {
+        "intro": "Altman Z-score as a going-concern indicator (ISA 570). Every input must be mapped; nothing is estimated.",
+        "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+            R("current_assets", "Current assets"), R("current_liabilities", "Current liabilities"),
+            R("total_assets", "Total assets"), R("retained_earnings", "Retained earnings"),
+            R("ebit", "EBIT (operating profit)", help="Not EBITDA, not net income"),
+            R("total_liabilities", "Total liabilities"), R("revenue", "Revenue"),
+            R("total_equity", "Book equity", required=False, help="Private-company model"),
+            R("market_value_equity", "Market value of equity", required=False, help="Public-company model")]}}},
     "ifrs16_lease_liability": {
         "intro": "Recomputes each lease liability from payments, remaining periods and the incremental borrowing rate, and flags IBRs outside the benchmark.",
         "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
@@ -155,8 +199,13 @@ SPECS = {
 }
 
 
+def _all_specs():
+    from caatmaster.core.compliance_rule_library import wizard_specs
+    return {**wizard_specs(), **SPECS}
+
+
 def apply_spec(op_id: str, fields: list) -> list:
-    spec = SPECS.get(op_id)
+    spec = _all_specs().get(op_id)
     if not spec:
         return fields
     for f in fields:
@@ -228,7 +277,15 @@ def coerce(kind: str, v):
     if kind == "roles":
         return {k: c for k, c in dict(v).items() if c}
     if kind == "numbermap":
-        return {k: (float(x) if str(x).strip() != "" else None) for k, x in dict(v).items()}
+        def num_or_text(x):
+            t = str(x).strip()
+            if t == "":
+                return None
+            try:
+                return float(t.replace(",", ""))
+            except ValueError:
+                return t                      # a text setting, e.g. the value that marks a manual entry
+        return {k: num_or_text(x) for k, x in dict(v).items()}
     if kind == "conflicts":
         out = []
         for r in v:

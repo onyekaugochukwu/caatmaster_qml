@@ -288,7 +288,12 @@ Modal {
                             Layout.fillWidth: true; implicitHeight: 30; font.pixelSize: 12
                             readonly property string fk: rolesCol.parent.f.key
                             model: ["(none)"].concat(backend.columnNames)
-                            Component.onCompleted: { var m = root.values[fk] || {}; currentIndex = Math.max(0, find(m[modelData.key] || "(none)")) }
+                            // indexOf on the model, not find(): find() runs before the list is
+                            // populated and would show "(none)" for a mapped role.
+                            readonly property string want: { root.rev; var m = root.values[fk] || {}; return m[modelData.key] || "(none)" }
+                            function sync() { currentIndex = Math.max(0, model.indexOf(want)) }
+                            onWantChanged: sync()
+                            Component.onCompleted: sync()
                             onActivated: { var m = JSON.parse(JSON.stringify(root.values[fk] || {}))
                                            if (currentText === "(none)") delete m[modelData.key]; else m[modelData.key] = currentText
                                            root.setValue(fk, m) }
@@ -446,7 +451,10 @@ Modal {
         Component { id: reSelect
             SelectBox { implicitHeight: 32; font.pixelSize: 12
                 model: parent.spec.kind === "column" ? backend.columnNames : parent.spec.options
-                Component.onCompleted: currentIndex = Math.max(0, find(String((re.rows[parent.rowIndex] || {})[parent.spec.k] || "")))
+                readonly property string want: String((re.rows[parent.rowIndex] || {})[parent.spec.k] || "")
+                function sync() { var m = model || []; currentIndex = Math.max(0, m.indexOf ? m.indexOf(want) : find(want)) }
+                onWantChanged: sync()
+                Component.onCompleted: sync()
                 onActivated: re.update(parent.rowIndex, parent.spec.k, currentText) } }
     }
 }

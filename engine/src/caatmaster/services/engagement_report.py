@@ -18,7 +18,8 @@ from caatmaster.services import report_data
 from caatmaster.services.operation_forms import describe_step
 
 SECTIONS = [("overview", "Engagement overview"), ("datasets", "Datasets and sources"), ("trail", "Audit trail"),
-            ("tests", "Test results"), ("findings", "Findings"), ("charts", "Charts")]
+            ("tests", "Test results"), ("findings", "Findings"), ("register", "Findings register"),
+            ("charts", "Charts")]
 
 _CSS = """body{font-family:'Segoe UI',Inter,Arial,sans-serif;color:#1d2433;font-size:10.5pt;line-height:1.45;margin:40px}
 h1{font-size:24pt;margin:0 0 4px}h2{font-size:15pt;margin:28px 0 8px;border-bottom:1px solid #d9dde5;padding-bottom:4px}
@@ -158,6 +159,20 @@ def build_html(project, title: str = "", author: str = "", include: Optional[Lis
             out.append(table(["Flag", "Dataset", "Flagged rows", "Of", "Share"],
                              [[f.get("label") or f["column"].replace("_", " "), f["dataset"], f"{f['count']:,}", f"{f['total']:,}",
                                f"{f['share'] * 100:.1f}%"] for f in fs]))
+    if "register" in include and getattr(p, "findings_register", None):
+        from caatmaster.core import findings_register as fr
+        rr = fr.rows(p)
+        out.append("<h2>Findings register</h2><p class='muted'>Each finding carried across runs, with the owner, "
+                   "management's response and status.</p>")
+        out.append(table(["Finding", "Dataset", "Severity", "Status", "Owner", "Due", "Management response", "Last seen"],
+                         [[r["finding"], r["dataset"], r["severity"] or "—", r["status"] + (" (overdue)" if r["overdue"] else ""),
+                           r["owner"] or "—", r["due"] or "—", r["response"] or "—",
+                           f"{r['last_seen']}" + ("" if r["raised_now"] else " (not raised now)")] for r in rr]))
+        tcwg = [r for r in rr if r["communicate"]]
+        if tcwg:
+            out.append("<h3>Deficiencies to communicate to those charged with governance (ISA 265)</h3>")
+            out.append(table(["Deficiency", "Severity", "Management response", "Status"],
+                             [[r["finding"], r["severity"] or "—", r["response"] or "—", r["status"]] for r in tcwg]))
     if "charts" in include:
         charts = p.metadata.get("charts", [])
         if charts:
@@ -216,6 +231,9 @@ def write_workbook(project, path: str) -> str:
     sheets["Findings"] = (pl.DataFrame([{"dataset": x["dataset"], "finding": x.get("label") or x["column"],
                                          "count": x["count"], "total": x["total"], "detail": x.get("detail", "")} for x in fs])
                           if fs else pl.DataFrame({"dataset": []}))
+    if getattr(project, "findings_register", None):
+        from caatmaster.core import findings_register as fr
+        sheets["Findings register"] = pl.DataFrame(fr.rows(project))
     with xlsxwriter.Workbook(path) as wb:
         for name, df in sheets.items():
             df.write_excel(wb, worksheet=name, autofit=True)

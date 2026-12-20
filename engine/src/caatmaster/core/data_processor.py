@@ -39,7 +39,7 @@ class StepInputError(ValueError):
 ROLE_MAPPING_OPERATIONS = {
     "ifrs9_staging", "ifrs9_scenario_ecl", "ifrs9_provision_matrix", "ifrs16_lease_liability",
     "ias2_nrv_writedown", "ias21_fx_rate_check", "ias37_provision_trend", "ias12_dta_recoverability",
-    "financial_ratios",
+    "financial_ratios", "altman_z_score", "sox_control_evaluation", "isa505_confirmations",
 }
 _PARAM_REF = re.compile(r"^\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\s*$")
 
@@ -433,6 +433,60 @@ class DataProcessor:
                                       tolerance=float(params.get('tolerance', 0.5) or 0), metrics_sink=sink)
             return fs.agree_disclosures(df, params.get('disclosed') or [], tolerance=float(params.get('tolerance', 0.5) or 0),
                                         metrics_sink=sink)
+        elif operation_id in ('sox_control_evaluation', 'isa505_confirmations', 'isa550_related_parties',
+                              'isa560_subsequent_events', 'isa600_group_scoping'):
+            from caatmaster.services import audit_workflows as aw
+            sink = params.get('_metrics_sink')
+            if operation_id == 'sox_control_evaluation':
+                return aw.control_evaluation(df, params.get('mapping') or {}, params.get('materiality'),
+                                             params.get('significant_threshold'), params.get('sample_sizes') or {}, metrics_sink=sink)
+            if operation_id == 'isa505_confirmations':
+                return aw.confirmation_tracking(df, params.get('mapping') or {}, params.get('as_of_date') or None,
+                                                float(params.get('chase_after_days', 14) or 0), float(params.get('tolerance', 0.5) or 0),
+                                                params.get('population_total'), params.get('letter_template') or None, metrics_sink=sink)
+            if operation_id == 'isa550_related_parties':
+                return aw.related_party_match(df, params.get('name_column'), params.get('parties') or [],
+                                              params.get('identifier_column') or None, params.get('amount_column') or None, metrics_sink=sink)
+            if operation_id == 'isa560_subsequent_events':
+                kw = params.get('keywords')
+                return aw.subsequent_events(df, params.get('date_column'), params.get('year_end'), params.get('review_to'),
+                                            params.get('amount_column') or None, params.get('threshold'),
+                                            params.get('description_column') or None, kw if kw else None,
+                                            params.get('related_date_column') or None, metrics_sink=sink)
+            mc = params.get('measure_columns') or []
+            return aw.group_scoping(df, params.get('component_column'), [mc] if isinstance(mc, str) else mc,
+                                    params.get('group_materiality'), float(params.get('significance_pct', 15) or 15),
+                                    float(params.get('coverage_target_pct', 70) or 70),
+                                    float(params.get('component_materiality_pct', 60) or 60),
+                                    params.get('scoped_in_column') or None, metrics_sink=sink)
+        elif operation_id.startswith('rules_'):
+            from caatmaster.core import compliance_rule_library as crl
+            return crl.run_library_step(df, operation_id[len('rules_'):], params.get('mapping') or {},
+                                        params.get('params') or {}, metrics_sink=params.get('_metrics_sink'))
+        elif operation_id == 'altman_z_score':
+            from caatmaster.services.financial_service import FinancialService
+            return FinancialService().calculate_altman_z_score(df, params.get('mapping') or {},
+                                                               is_public=params.get('model') == 'public')
+        elif operation_id == 'vertical_analysis':
+            from caatmaster.services.financial_service import FinancialService
+            cols = params.get('columns') or []
+            cols = [cols] if isinstance(cols, str) else cols
+            text = [c for c in [params.get('base_column')] + cols if c in df.columns and not df.schema[c].is_numeric()]
+            if text:
+                raise ValueError("Vertical analysis: these columns aren't numbers: " + ", ".join(text)
+                                 + ". Convert them first (Number cleaning)")
+            out = FinancialService().calculate_vertical_analysis(df, params.get('base_column'), [cols] if isinstance(cols, str) else cols)
+            return out.with_columns([(pl.col(c) * 100).round(2) for c in out.columns if c.startswith('v_perc_') and c not in df.columns])
+        elif operation_id == 'horizontal_analysis':
+            from caatmaster.services.financial_service import FinancialService
+            cols = params.get('columns') or []
+            cols = [cols] if isinstance(cols, str) else cols
+            text = [c for c in cols if c in df.columns and not df.schema[c].is_numeric()]
+            if text:
+                raise ValueError("Horizontal analysis: these columns aren't numbers: " + ", ".join(text)
+                                 + ". Convert them first (Number cleaning)")
+            out = FinancialService().calculate_horizontal_analysis(df, params.get('period_column'), [cols] if isinstance(cols, str) else cols)
+            return out.with_columns([(pl.col(c) * 100).round(2) for c in out.columns if c.startswith('h_trend_') and c not in df.columns])
         elif operation_id == 'analytical_expectation':
             from caatmaster.services.analytical_procedures import analytical_expectation
             cc = params.get('comparison_columns') or []
@@ -2779,6 +2833,8 @@ class DataProcessor:
     def tb_integrity_check(self, df: pl.DataFrame, balance_column: str = None, debit_column: str = None,
                            credit_column: str = None, prior_balance_column: str = None,
                            account_column: str = None, tolerance: float = 0.5,
+                           retained_earnings_accounts: List[str] = None, profit_and_loss_prefixes: List[str] = None,
+                           dividend_accounts: List[str] = None,
                            metrics_sink: Dict[str, Any] = None) -> pl.DataFrame:
         """Trial balance integrity: the balances net to zero (current and,
         if given, prior year), within a rounding tolerance; every account
@@ -2813,6 +2869,31 @@ class DataProcessor:
             n_dup = int(df.select(dup.sum()).item())
             checks.append({"name": "Every account has a code", "passed": bool(n_missing == 0), "detail": f"{n_missing:,} without a code"})
             checks.append({"name": "No account code repeated", "passed": bool(n_dup == 0), "detail": f"{n_dup:,} rows share a code"})
+        if retained_earnings_accounts:
+            # Roll-forward: this year's (pre-close) retained earnings equal last
+            # year's retained earnings plus last year's result and dividends,
+            # i.e. the prior-year balances of all of those accounts summed.
+            if not (account_column and prior_balance_column):
+                raise ValueError("Trial balance check: the retained earnings roll-forward needs the account code "
+                                 "and prior-year balance columns")
+            if not profit_and_loss_prefixes:
+                raise ValueError("Trial balance check: the roll-forward needs the codes profit and loss accounts start with")
+            acct = pl.col(account_column).cast(pl.Utf8).str.strip_chars()
+            re_set = [str(a).strip() for a in retained_earnings_accounts]
+            divs = [str(a).strip() for a in (dividend_accounts or [])]
+            is_pl = pl.any_horizontal([acct.str.starts_with(str(p).strip()) for p in profit_and_loss_prefixes])
+            is_re = acct.is_in(re_set)
+            py = pl.col(prior_balance_column).cast(pl.Float64, strict=False).fill_null(0)
+            found = df.filter(is_re)
+            if found.height == 0:
+                raise ValueError(f"Trial balance check: retained earnings account(s) {', '.join(re_set)} aren't in the trial balance")
+            cy_re = float(df.select(cy.filter(is_re).sum()).item() or 0.0)
+            expected = float(df.select(py.filter(is_re | is_pl | acct.is_in(divs)).sum()).item() or 0.0)
+            diff = cy_re - expected
+            checks.append({"name": "Retained earnings roll forward from the prior year",
+                           "passed": bool(abs(diff) <= tolerance),
+                           "detail": f"opening {-cy_re:,.2f} vs prior year closing plus result{' and dividends' if divs else ''} "
+                                     f"{-expected:,.2f} (credit shown positive); difference {-diff:,.2f}"})
         if metrics_sink is not None:
             metrics_sink["checks"] = checks
             metrics_sink["tb_net"] = net

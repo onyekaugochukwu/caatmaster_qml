@@ -492,69 +492,43 @@ class FinancialService:
         mapping: Dict[str, str],
         is_public: bool = False
     ) -> pl.DataFrame:
+        """Altman Z-score (going concern indicator, ISA 570).
+
+        X1 working capital / total assets, X2 retained earnings / total
+        assets, X3 EBIT / total assets, X4 equity / total liabilities (market
+        value of equity for the public-company model, book equity for the
+        private-company Z'), X5 revenue / total assets.
+
+        Every input must be mapped: nothing is estimated. EBIT is EBIT -
+        EBITDA or net income would overstate or understate it, so they are
+        not used in its place.
         """
-        Calculate Altman Z-Score for bankruptcy prediction.
-        
-        X1 = Working Capital / Total Assets
-        X2 = Retained Earnings / Total Assets
-        X3 = EBIT / Total Assets
-        X4 = Market Value Equity / Total Liabilities (or Book Value if not public)
-        X5 = Sales / Total Assets
-        """
-        # Required concepts
-        ca = mapping.get('current_assets')
-        cl = mapping.get('current_liabilities')
-        ta = mapping.get('total_assets')
-        re = mapping.get('retained_earnings')
-        ebit = mapping.get('ebitda') # Using EBITDA as proxy if EBIT not available
-        eq = mapping.get('total_equity')
-        tl = mapping.get('total_liabilities')
-        rev = mapping.get('revenue')
-
-        # Check if we have enough to calculate
-        required = [ca, cl, ta, eq, tl, rev]
-        if not all(r and r in df.columns for r in required):
-            raise ValueError("Altman Z-score: map current assets, current liabilities, total assets, equity, total liabilities and revenue")
-
-        # X1: Working Capital / Total Assets
-        x1 = (pl.col(ca) - pl.col(cl)) / pl.col(ta)
-        
-        # X2: Retained Earnings / Total Assets
-        # Fallback to a fraction of equity if retained earnings not mapped
-        if re and re in df.columns:
-            x2 = pl.col(re) / pl.col(ta)
-        else:
-            x2 = (pl.col(eq) * 0.5) / pl.col(ta) # Rough estimate fallback
-            
-        # X3: EBIT / Total Assets
-        if ebit and ebit in df.columns:
-            x3 = pl.col(ebit) / pl.col(ta)
-        else:
-            # Try deriving from net income if possible (proxied)
-            ni = mapping.get('net_income')
-            if ni and ni in df.columns:
-                x3 = pl.col(ni) / pl.col(ta)
-            else:
-                x3 = pl.lit(0)
-                
-        # X4: Equity / Total Liabilities
-        x4 = pl.col(eq) / pl.col(tl)
-        
-        # X5: Sales / Total Assets
-        x5 = pl.col(rev) / pl.col(ta)
-
+        need = {"current_assets": "current assets", "current_liabilities": "current liabilities",
+                "total_assets": "total assets", "retained_earnings": "retained earnings", "ebit": "EBIT",
+                "total_liabilities": "total liabilities", "revenue": "revenue",
+                ("market_value_equity" if is_public else "total_equity"):
+                    ("market value of equity" if is_public else "book equity")}
+        missing = [label for k, label in need.items() if not mapping.get(k) or mapping[k] not in df.columns]
+        if missing:
+            raise ValueError("Altman Z-score: map " + ", ".join(missing))
+        c = lambda k: pl.col(mapping[k]).cast(pl.Float64, strict=False)
+        ta = c("total_assets")
+        x1 = (c("current_assets") - c("current_liabilities")) / ta
+        x2 = c("retained_earnings") / ta
+        x3 = c("ebit") / ta
+        x4 = (c("market_value_equity") if is_public else c("total_equity")) / c("total_liabilities")
+        x5 = c("revenue") / ta
         if is_public:
-            z_score = (1.2 * x1) + (1.4 * x2) + (3.3 * x3) + (0.6 * x4) + (0.999 * x5)
+            z = 1.2 * x1 + 1.4 * x2 + 3.3 * x3 + 0.6 * x4 + 0.999 * x5
+            safe, distress = 2.99, 1.81
         else:
-            # Private firm model
-            z_score = (0.717 * x1) + (0.847 * x2) + (3.107 * x3) + (0.420 * x4) + (0.998 * x5)
-
+            z = 0.717 * x1 + 0.847 * x2 + 3.107 * x3 + 0.420 * x4 + 0.998 * x5
+            safe, distress = 2.9, 1.23
         return df.with_columns([
-            z_score.alias("altman_z_score"),
-            pl.when(z_score > (2.99 if is_public else 2.9))
-            .then(pl.lit("Safe"))
-            .when(z_score > (1.81 if is_public else 1.23))
-            .then(pl.lit("Grey Zone"))
-            .otherwise(pl.lit("Distress"))
-            .alias("z_score_zone")
+            z.round(3).alias("altman_z_score"),
+            pl.when(z > safe).then(pl.lit("Safe")).when(z > distress).then(pl.lit("Grey Zone"))
+            .otherwise(pl.lit("Distress")).alias("z_score_zone"),
+            pl.lit(("public-company Z" if is_public else "private-company Z'")
+                   + f": safe above {safe}, distress below {distress}").alias("z_score_basis"),
+            (z <= distress).fill_null(False).alias("going_concern_indicator"),
         ])

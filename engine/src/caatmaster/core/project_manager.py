@@ -299,6 +299,8 @@ class Project:
         # a hardcoded value — change once here, every step that uses it
         # picks up the new value on next apply().
         self.parameters: Dict[str, Any] = {}
+        # Findings carried across runs (core.findings_register).
+        self.findings_register: Dict[str, Dict[str, Any]] = {}
         self.metadata: Dict[str, Any] = {
             "created_at": datetime.now().isoformat(),
             "version": "1.0",
@@ -343,6 +345,7 @@ class Project:
             "objectives": self.objectives,
             "metadata": self.metadata,
             "parameters": self.parameters,
+            "findings_register": self.findings_register,
             "datasets": {ds_id: ds.to_dict() for ds_id, ds in self.datasets.items()}
         }
 
@@ -361,6 +364,7 @@ class Project:
         )
         project.metadata = data.get("metadata", {})
         project.parameters = data.get("parameters", {})
+        project.findings_register = data.get("findings_register", {}) or {}
 
         # Note: Datasets are loaded separately during import
         return project
