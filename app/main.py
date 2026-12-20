@@ -34,6 +34,7 @@ def main(argv=None) -> int:
     parser.add_argument("--sample", action="store_true", help="Open the sample project")
     parser.add_argument("--open", help="Open this .caat project")
     parser.add_argument("--op", default="", help="Operation id for --screen operation")
+    parser.add_argument("--preset", default="", help="JSON settings to open --op with (for screenshots)")
     parser.add_argument("--file", default="", help="File to check for --screen import")
     parser.add_argument("--demo-tests", action="store_true", help="Run a few tests first (for screenshots)")
     parser.add_argument("--demo-ai", action="store_true", help="Scripted AI conversation (for screenshots)")
@@ -126,6 +127,8 @@ def main(argv=None) -> int:
     w, h = (int(x) for x in args.size.split("x"))
     ctx.setContextProperty("initialScreen", args.screen)
     ctx.setContextProperty("initialOp", args.op)
+    import json as _json
+    ctx.setContextProperty("initialPreset", _json.loads(args.preset) if args.preset else {})
     ctx.setContextProperty("initialFile", os.path.abspath(args.file) if args.file else "")
     ctx.setContextProperty("initialSize", {"w": w, "h": h})
     ctx.setContextProperty("screenshotMode", bool(args.shot))

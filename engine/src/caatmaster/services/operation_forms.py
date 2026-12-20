@@ -220,7 +220,7 @@ def coerce(op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
             v = coerce_table(f.get("columns", []), v if isinstance(v, list) else [])
             if f["required"] and not v:
                 raise ValueError(f"{f['label']} is required")
-        elif kind in ("roles", "numbermap", "conflicts"):
+        elif kind in ("roles", "numbermap", "conflicts", "ifrsmap"):
             from caatmaster.services.operation_wizards import coerce as _wcoerce
             v = _wcoerce(kind, v)
             if f["required"] and not v:

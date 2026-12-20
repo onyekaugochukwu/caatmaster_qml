@@ -319,6 +319,26 @@ class Backend(VizMixin):
         self._mark_dirty()
         self._refresh(self._highlight)
 
+    # ---------------------------------------------------------- IFRS mapping
+    @Slot(str, str, str, "QVariantList", result="QVariantList")
+    def ifrsSuggest(self, account_col: str, name_col: str, balance_col: str, current_rows):
+        """Rows for the IFRS mapping table: lines already filled in keep
+        their line item; the rest get the rule-based suggestion, with its
+        reason and confidence. Deterministic - keyword rules only."""
+        from caatmaster.core.ifrs_statements import suggest_mapping
+        if account_col not in self._frame.columns:
+            return []
+        kept = {str(r.get("account")): r.get("line_item") for r in (current_rows or [])
+                if r.get("account") and r.get("line_item")}
+        rows = suggest_mapping(self._frame, account_col, name_col if name_col in self._frame.columns else None,
+                               balance_col if balance_col in self._frame.columns else None, approved=kept)
+        for r in rows:
+            if r["confidence"] == "approved":
+                r["confidence"], r["reason"] = "kept", "as entered"
+            r["note"] = f"{r['confidence']} · {r['reason']}"
+            r.pop("balance", None)
+        return rows
+
     # ------------------------------------------------------------ materiality
     @Property("QVariantList", constant=True)
     def materialityBenchmarks(self):

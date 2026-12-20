@@ -414,6 +414,25 @@ class DataProcessor:
             )
 
         # SOX operations
+        elif operation_id in ('ifrs_map_accounts', 'ifrs_financial_statements', 'ifrs_consolidate', 'ifrs_disclosure_agreement'):
+            from caatmaster.core import ifrs_statements as fs
+            sink = params.get('_metrics_sink')
+            tol = float(params.get('tolerance') or 0)
+            if operation_id == 'ifrs_map_accounts':
+                return fs.map_accounts(df, params.get('account_column'), params.get('balance_column'),
+                                       params.get('mapping') or {}, name_column=params.get('name_column') or None,
+                                       tolerance=tol, metrics_sink=sink)
+            if operation_id == 'ifrs_financial_statements':
+                return fs.build_statements(df, params.get('balance_column'), params.get('prior_balance_column') or None,
+                                           tolerance=float(params.get('tolerance', 0.5) or 0), metrics_sink=sink)
+            if operation_id == 'ifrs_consolidate':
+                ic = params.get('intercompany_accounts') or []
+                return fs.consolidate(df, params.get('entity_column'), params.get('account_column'), params.get('balance_column'),
+                                      name_column=params.get('name_column') or None, eliminations=params.get('eliminations') or [],
+                                      intercompany_accounts=[ic] if isinstance(ic, str) else ic,
+                                      tolerance=float(params.get('tolerance', 0.5) or 0), metrics_sink=sink)
+            return fs.agree_disclosures(df, params.get('disclosed') or [], tolerance=float(params.get('tolerance', 0.5) or 0),
+                                        metrics_sink=sink)
         elif operation_id == 'analytical_expectation':
             from caatmaster.services.analytical_procedures import analytical_expectation
             cc = params.get('comparison_columns') or []

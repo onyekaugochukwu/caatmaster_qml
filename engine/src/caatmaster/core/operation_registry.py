@@ -468,6 +468,62 @@ OPERATION_REGISTRY = {
     },
 
     # IFRS 9 OPERATIONS
+    "ifrs_map_accounts": {
+        "display_name": "IFRS account mapping",
+        "description": "Maps each trial balance account to an IFRS line item. Suggestions come from fixed keyword rules on the account name, each with its reason and confidence; only the mappings you approve are used. Unmapped accounts and balances on the wrong side are flagged.",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "creates_columns": ["ifrs_line_key", "ifrs_line_item", "ifrs_statement", "ifrs_section", "ifrs_mapping_status",
+                            "ifrs_suggestion", "ifrs_suggestion_reason", "ifrs_mapping_issue_flag", "ifrs_mapping_issue"],
+        "parameter_schema": {
+            "account_column": {"type": "column", "required": True, "label": "Account code"},
+            "name_column": {"type": "column", "required": False, "label": "Account name"},
+            "balance_column": {"type": "column", "required": True, "label": "Current year balance (debit +)"},
+            "mapping": {"type": "dict", "required": True, "label": "Approved mapping"},
+            "tolerance": {"type": "number", "required": False, "default": 0.0, "min": 0,
+                          "label": "Ignore wrong-side balances up to"},
+        },
+        "requires_specific_dialog": True,
+    },
+    "ifrs_financial_statements": {
+        "display_name": "IFRS financial statements",
+        "description": "Builds the statement of financial position and the statement of profit or loss, with comparatives and subtotals, from a mapped trial balance. Checks that the statement balances and that nothing unmapped was left out.",
+        "type": TransformationStepType.AGGREGATE,
+        "category": "financial",
+        "creates_columns": ["statement", "section", "line", "current_year", "prior_year", "row_type", "line_key"],
+        "parameter_schema": {
+            "balance_column": {"type": "column", "required": True, "label": "Current year balance (debit +)"},
+            "prior_balance_column": {"type": "column", "required": False, "label": "Prior year balance (debit +)"},
+            "tolerance": {"type": "number", "required": False, "default": 0.5, "min": 0, "label": "Rounding tolerance"},
+        },
+    },
+    "ifrs_consolidate": {
+        "display_name": "Group consolidation",
+        "description": "Adds the entity trial balances, applies elimination entries and checks that each entity balances, the eliminations net to zero and intercompany accounts are cleared.",
+        "type": TransformationStepType.AGGREGATE,
+        "category": "financial",
+        "creates_columns": ["eliminations", "consolidated", "intercompany", "consolidation_issue"],
+        "parameter_schema": {
+            "entity_column": {"type": "column", "required": True, "label": "Entity"},
+            "account_column": {"type": "column", "required": True, "label": "Account code"},
+            "name_column": {"type": "column", "required": False, "label": "Account name"},
+            "balance_column": {"type": "column", "required": True, "label": "Balance (debit +)"},
+            "eliminations": {"type": "list[dict]", "required": False, "label": "Elimination entries"},
+            "intercompany_accounts": {"type": "list[str]", "required": False, "label": "Intercompany accounts"},
+            "tolerance": {"type": "number", "required": False, "default": 0.5, "min": 0, "label": "Rounding tolerance"},
+        },
+    },
+    "ifrs_disclosure_agreement": {
+        "display_name": "Disclosure agreement",
+        "description": "Agrees figures from the notes or the draft accounts to the built financial statements, current and prior year, and flags differences.",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "creates_columns": ["disclosed_cy", "disclosed_py", "disclosure_difference_cy", "disclosure_difference_py", "disclosure_flag"],
+        "parameter_schema": {
+            "disclosed": {"type": "list[dict]", "required": True, "label": "Disclosed figures"},
+            "tolerance": {"type": "number", "required": False, "default": 0.5, "min": 0, "label": "Rounding tolerance"},
+        },
+    },
     "ifrs9_staging": {
         "display_name": "IFRS 9 Staging",
         "type": TransformationStepType.CALCULATE,

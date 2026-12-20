@@ -43,6 +43,18 @@ Modal {
             else if (f.kind === "mapping") v[f.key] = [{ from: "", to: f.options && f.options.length ? f.options[0] : "" }]
             else if (f.kind === "conflicts") v[f.key] = [{ a: "", b: "", c: "", severity: "High" }]
         }
+        // A saved IFRS mapping is {account: line item key}; the table edits rows.
+        for (var j = 0; j < info.fields.length; j++) {
+            var g = info.fields[j]
+            if (g.kind === "ifrsmap" && v[g.key] && !Array.isArray(v[g.key])) {
+                var m = v[g.key], ks = Object.keys(m)
+                if (ks.length && typeof m[ks[0]] === "object")      // rows that arrived as an array-like object
+                    v[g.key] = ks.map(function(i) { return m[i] })
+                else
+                    v[g.key] = ks.map(function(a) { return { account: a, name: "", line_item: (g.lineItems || {})[m[a]] || m[a],
+                                                             confidence: "approved", note: "approved earlier" } })
+            }
+        }
         backend.clearOpPreview(); previewTab = 0
         values = v; rev++; aiPreviewed = false
         newName.text = ""
@@ -119,7 +131,7 @@ Modal {
                             sourceComponent: ({ column: cColumn, rightColumn: cColumn, dataset: cSelect, select: cSelect, columns: cMulti,
                                                 datasets: cMulti, multiselect: cMulti, bool: cBool, int: cNumber, float: cNumber,
                                                 longtext: cLong, json: cLong, conditions: cConditions, renames: cRenames,
-                                                mapping: cMapping, roles: cRoles, numbermap: cNumbers, conflicts: cConflicts, table: cTable })[fieldBox.modelData.kind] || cText
+                                                mapping: cMapping, roles: cRoles, numbermap: cNumbers, conflicts: cConflicts, table: cTable, ifrsmap: cIfrsMap })[fieldBox.modelData.kind] || cText
                         }
                         Text { visible: fieldBox.modelData.help !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: fieldBox.modelData.help
                                color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
@@ -329,6 +341,62 @@ Modal {
         RowsEditor { fieldKey: parent.f.key; columns: parent.f.columns || []
                      blank: parent.f.blank || ({}); addLabel: "Add row" } }
 
+    // IFRS account mapping: Suggest fills the table from the account names
+    // (fixed keyword rules), the auditor reviews each line, Apply approves.
+    Component { id: cIfrsMap
+        ColumnLayout {
+            property var f: parent.f
+            readonly property var rows: { root.rev; return root.values[f.key] || [] }
+            spacing: 6
+            RowLayout { Layout.fillWidth: true; spacing: 8
+                Btn { kind: "soft"; compact: true; iconName: "refresh"; text: "Suggest from account names"
+                      enabled: !!root.values.account_column
+                      onClicked: root.setValue(parent.parent.f.key, backend.ifrsSuggest(root.values.account_column || "", root.values.name_column || "",
+                                                                                     root.values.balance_column || "", parent.parent.rows)) }
+                Text { Layout.fillWidth: true; elide: Text.ElideRight; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11
+                       text: { var r = parent.parent.rows, n = 0, low = 0
+                               for (var i = 0; i < r.length; i++) { if (r[i].line_item) n++; if (r[i].confidence === "low" || r[i].confidence === "none") low++ }
+                               return r.length ? n + " of " + r.length + " mapped · " + low + " to look at" : "" } }
+            }
+            Repeater {
+                id: mapRows
+                model: parent.rows.length
+                property var f: parent.f
+                property var rows: parent.rows
+                function update(i, k, val) { var a = JSON.parse(JSON.stringify(rows)); a[i][k] = val
+                                             if (k === "line_item") { a[i].confidence = "kept"; a[i].note = val ? "kept · as chosen" : "" }
+                                             root.setValue(f.key, a) }
+                Rectangle {
+                    id: mapRow
+                    required property int index
+                    readonly property var r: mapRows.rows[index] || ({})
+                    Layout.fillWidth: true; implicitHeight: mr.implicitHeight + 16; radius: theme.t.radiusMd
+                    color: theme.t.surface; border.color: /^(low|none)/.test(r.note || "") || !r.line_item ? theme.t.warning : theme.t.border
+                    ColumnLayout { id: mr; x: 8; y: 8; width: parent.width - 16; spacing: 4
+                        RowLayout { Layout.fillWidth: true; spacing: 6
+                            Field { implicitHeight: 28; Layout.preferredWidth: 80; font.pixelSize: 12; placeholderText: "Account"; text: mapRow.r.account || ""
+                                    onTextEdited: mapRows.update(mapRow.index, "account", text) }
+                            Text { Layout.fillWidth: true; elide: Text.ElideRight; text: mapRow.r.name || ""; color: theme.t.text
+                                   font.family: theme.t.fontUi; font.pixelSize: 12 }
+                            Btn { kind: "ghost"; compact: true; iconName: "x"; implicitWidth: 26
+                                  onClicked: { var a = mapRows.rows.slice(); a.splice(mapRow.index, 1); root.setValue(mapRows.f.key, a) } }
+                        }
+                        SelectBox { Layout.fillWidth: true; implicitHeight: 30; font.pixelSize: 12; model: mapRows.f.options
+                                    readonly property string want: String(mapRow.r.line_item || "")
+                                    function sync() { currentIndex = Math.max(0, (mapRows.f.options || []).indexOf(want)) }
+                                    onWantChanged: sync()
+                                    Component.onCompleted: sync()
+                                    onActivated: mapRows.update(mapRow.index, "line_item", currentText) }
+                        Text { Layout.fillWidth: true; visible: text !== ""; wrapMode: Text.Wrap; text: mapRow.r.note || (mapRow.r.line_item ? "" : "not mapped")
+                               color: /^(low|none)/.test(mapRow.r.note || "") || !mapRow.r.line_item ? theme.t.warning : theme.t.text3
+                               font.family: theme.t.fontUi; font.pixelSize: 11 }
+                    }
+                }
+            }
+            Btn { kind: "ghost"; compact: true; iconName: "plus"; text: "Add account"
+                  onClicked: { var a = parent.rows.slice(); a.push({ account: "", name: "", line_item: "", confidence: "", note: "" }); root.setValue(parent.f.key, a) } }
+        } }
+
     component RowsEditor: ColumnLayout {
         id: re
         property string fieldKey
@@ -349,7 +417,8 @@ Modal {
                     Loader {
                         required property var modelData
                         Layout.fillWidth: true; Layout.preferredWidth: modelData.w * 100; Layout.minimumWidth: 40
-                        sourceComponent: (modelData.kind === "column" || modelData.kind === "select" || modelData.kind === "op") ? reSelect : reText
+                        sourceComponent: modelData.kind === "label" ? reLabel
+                                       : (modelData.kind === "column" || modelData.kind === "select" || modelData.kind === "op") ? reSelect : reText
                         property var spec: modelData
                         property int rowIndex: rowItem.index
                     }
@@ -361,12 +430,19 @@ Modal {
         Btn { kind: "ghost"; compact: true; iconName: "plus"; text: re.addLabel
               onClicked: { var a = re.rows.slice(); a.push(JSON.parse(JSON.stringify(re.blank))); root.setValue(re.fieldKey, a) } }
         IntValidator { id: intOnly }
-        RegularExpressionValidator { id: numOnly; regularExpression: /^-?[0-9]*[.]?[0-9]*$/ }
+        RegularExpressionValidator { id: numOnly; regularExpression: /^-?[0-9,]*[.]?[0-9]*$/ }
         Component { id: reText
             Field { implicitHeight: 32; font.pixelSize: 12; placeholderText: parent.spec.ph || ""
                     text: { var v = (re.rows[parent.rowIndex] || {})[parent.spec.k]; return v === undefined || v === null ? "" : String(v) }
                     validator: parent.spec.type === "int" ? intOnly : parent.spec.type === "number" ? numOnly : null
                     onTextEdited: re.update(parent.rowIndex, parent.spec.k, text) } }
+        Component { id: reLabel
+            Text { height: 32; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.family: theme.t.fontUi; font.pixelSize: 11
+                   readonly property string full: { var v = (re.rows[parent.rowIndex] || {})[parent.spec.k]; return v === undefined || v === null ? "" : String(v) }
+                   text: full
+                   color: /^(low|none)/.test(full) ? theme.t.warning : theme.t.text2
+                   MouseArea { id: lma; anchors.fill: parent; hoverEnabled: true }
+                   C.ToolTip.visible: lma.containsMouse && full !== "" && truncated; C.ToolTip.text: full; C.ToolTip.delay: 400 } }
         Component { id: reSelect
             SelectBox { implicitHeight: 32; font.pixelSize: 12
                 model: parent.spec.kind === "column" ? backend.columnNames : parent.spec.options

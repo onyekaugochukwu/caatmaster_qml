@@ -220,7 +220,7 @@ Window {
 
     Component.onCompleted: {
         if (initialScreen === "split") splitDialog.open()
-        else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
+        else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", initialPreset)
         else if (initialScreen === "ai") aiPanel.shown = true
         else if (initialScreen === "aisettings") aiSettings.open()
         else if (initialScreen === "materiality") materialityDialog.open()

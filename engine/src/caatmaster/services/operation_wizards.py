@@ -13,6 +13,29 @@ def R(key, label, kind="num", required=True, help=""):
 
 
 SPECS = {
+    "ifrs_map_accounts": {
+        "intro": "Map each account to an IFRS line item. Suggest fills the table from fixed keyword rules on the account names, "
+                 "with the reason and confidence for each; check and change any line, then apply. Only the mapping you apply is used.",
+        "fields": {"mapping": {"kind": "ifrsmap", "required": True, "label": "Account mapping",
+                               "help": "Low-confidence and wrong-side suggestions need a closer look. Accounts left blank stay unmapped and are reported."}}},
+    "ifrs_consolidate": {
+        "intro": "Adds the entities' trial balances, applies your elimination entries and checks them.",
+        "fields": {"eliminations": {"kind": "table", "required": False, "label": "Elimination entries",
+                                    "help": "Debit positive, credit negative; the entries must net to zero",
+                                    "columns": [{"k": "description", "kind": "text", "w": 0.4, "ph": "Description"},
+                                                {"k": "account", "kind": "text", "w": 0.3, "ph": "Account"},
+                                                {"k": "amount", "kind": "text", "type": "number", "w": 0.3, "ph": "Amount (Dr +)"}],
+                                    "blank": {"description": "", "account": "", "amount": ""}, "default": []},
+                   "intercompany_accounts": {"kind": "tags", "required": False, "label": "Intercompany accounts",
+                                             "help": "Comma-separated account codes that must be nil after eliminations"}}},
+    "ifrs_disclosure_agreement": {
+        "intro": "Type the figures as they appear in the notes or draft accounts; each is agreed to the statements built from the trial balance.",
+        "fields": {"disclosed": {"kind": "table", "required": True, "label": "Disclosed figures",
+                                 "help": "Line or subtotal as named in the statements, e.g. Revenue, Total assets",
+                                 "columns": [{"k": "line", "kind": "text", "w": 0.5, "ph": "Line"},
+                                             {"k": "period", "kind": "select", "w": 0.2, "options": ["CY", "PY"]},
+                                             {"k": "amount", "kind": "text", "type": "number", "w": 0.3, "ph": "Amount"}],
+                                 "blank": {"line": "", "period": "CY", "amount": ""}, "default": []}}},
     "ifrs9_provision_matrix": {
         "intro": "Lifetime expected credit losses on trade receivables from your historical loss rates by ageing "
                  "bucket (IFRS 9 simplified approach), compared with the allowance management booked.",
@@ -143,6 +166,11 @@ def apply_spec(op_id: str, fields: list) -> list:
             f["kind"] = over["kind"]
             if "default" in over:
                 f["default"] = over["default"]
+            if over["kind"] == "ifrsmap":
+                from caatmaster.core.ifrs_statements import TAXONOMY
+                f["options"] = [""] + [t["label"] for t in TAXONOMY.values()]
+                f["lineItems"] = {k: t["label"] for k, t in TAXONOMY.items()}
+                f.setdefault("default", [])
             if over["kind"] == "numbermap":
                 f["default"] = {i["key"]: i["default"] for i in over["items"]}
     return fields
@@ -176,6 +204,27 @@ def coerce_table(columns: list, rows) -> list:
 
 
 def coerce(kind: str, v):
+    if kind == "ifrsmap":
+        from caatmaster.core.ifrs_statements import resolve_line_item
+        if isinstance(v, dict) and all(isinstance(x, dict) for x in v.values()):
+            rows = list(v.values())                 # rows keyed by position
+        elif isinstance(v, dict):
+            rows = [{"account": k, "line_item": x} for k, x in v.items()]
+        else:
+            rows = list(v or [])
+        out, bad = {}, []
+        for r in rows:
+            acct, item = str(r.get("account") or "").strip(), str(r.get("line_item") or "").strip()
+            if not acct or not item:
+                continue
+            key = resolve_line_item(item)
+            if key:
+                out[acct] = key
+            else:
+                bad.append(f"{acct}: {item}")
+        if bad:
+            raise ValueError("Not IFRS line items: " + "; ".join(bad[:5]))
+        return out
     if kind == "roles":
         return {k: c for k, c in dict(v).items() if c}
     if kind == "numbermap":
