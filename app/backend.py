@@ -319,6 +319,51 @@ class Backend(VizMixin):
         self._mark_dirty()
         self._refresh(self._highlight)
 
+    # ------------------------------------------------------------ materiality
+    @Property("QVariantList", constant=True)
+    def materialityBenchmarks(self):
+        from caatmaster.services.analytical_procedures import BENCHMARKS
+        return [{"key": k, "label": b["label"], "default": b["default"],
+                 "range": f"{b['range'][0]:g}–{b['range'][1]:g}%"} for k, b in BENCHMARKS.items()]
+
+    @Slot(str, result="QVariant")
+    def columnTotal(self, column: str):
+        """Sum of a numeric column of the current dataset (for a benchmark)."""
+        import polars as pl
+        if column not in self._frame.columns:
+            return None
+        v = self._frame[column].cast(pl.Float64, strict=False).sum()
+        return None if v is None else float(v)
+
+    @Slot(str, "QVariant", "QVariant", "QVariant", "QVariant", "QVariant", result="QVariantMap")
+    def materialityPreview(self, benchmark, amount, pct, perf_pct, trivial_pct, rounding):
+        from caatmaster.services.analytical_procedures import compute_materiality
+        num = lambda v, d=None: d if v in (None, "") else float(str(v).replace(",", ""))
+        try:
+            return compute_materiality(benchmark, num(amount), num(pct), num(perf_pct, 75.0),
+                                       num(trivial_pct, 5.0), num(rounding, 0.0))
+        except (ValueError, TypeError) as e:
+            return {"error": str(e)}
+
+    @Slot(str, "QVariant", "QVariant", "QVariant", "QVariant", "QVariant", result=str)
+    def applyMateriality(self, benchmark, amount, pct, perf_pct, trivial_pct, rounding):
+        """Store materiality, performance_materiality, clearly_trivial and
+        materiality_basis as project parameters. Returns "" or the error."""
+        if not self.project:
+            return "Open a project first"
+        r = self.materialityPreview(benchmark, amount, pct, perf_pct, trivial_pct, rounding)
+        if "error" in r:
+            return r["error"]
+        for k in ("materiality", "performance_materiality", "clearly_trivial"):
+            self.project.parameters[k] = r[k]
+        self.project.parameters["materiality_basis"] = r["basis"] + ("; " + "; ".join(r["notes"]) if r["notes"] else "")
+        for ds in self.project.list_datasets():
+            if ds.transformation_pipeline:
+                ds.transformation_pipeline.set_parameters(self.project.parameters)
+        self._mark_dirty()
+        self._refresh(self._highlight)
+        return ""
+
     @Slot(str)
     def removeParameter(self, key: str):
         if self.project and key in self.project.parameters:

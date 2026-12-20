@@ -13,6 +13,27 @@ def R(key, label, kind="num", required=True, help=""):
 
 
 SPECS = {
+    "ifrs9_provision_matrix": {
+        "intro": "Lifetime expected credit losses on trade receivables from your historical loss rates by ageing "
+                 "bucket (IFRS 9 simplified approach), compared with the allowance management booked.",
+        "fields": {
+            "mapping": {"kind": "roles", "label": "Column mapping", "roles": [
+                R("amount", "Receivable amount"),
+                R("dpd", "Days past due", required=False, help="Or map the due date and give the reporting date"),
+                R("due_date", "Due date", "date", False)]},
+            "buckets": {"kind": "table", "label": "Ageing buckets and loss rates",
+                        "help": "Upper limit in days past due (leave blank on the last bucket). Loss rates are the entity's own history.",
+                        "columns": [{"k": "label", "kind": "text", "w": 0.4, "ph": "Bucket"},
+                                    {"k": "max_days", "kind": "text", "type": "int", "w": 0.3, "ph": "Up to days"},
+                                    {"k": "loss_rate_pct", "kind": "text", "type": "number", "w": 0.3, "ph": "Loss rate %"}],
+                        "blank": {"label": "", "max_days": "", "loss_rate_pct": ""},
+                        "default": [{"label": "Not yet due", "max_days": "0", "loss_rate_pct": ""},
+                                    {"label": "1-30 days", "max_days": "30", "loss_rate_pct": ""},
+                                    {"label": "31-60 days", "max_days": "60", "loss_rate_pct": ""},
+                                    {"label": "61-90 days", "max_days": "90", "loss_rate_pct": ""},
+                                    {"label": "Over 90 days", "max_days": "", "loss_rate_pct": ""}],
+                        "required": True},
+        }},
     "ifrs9_staging": {
         "intro": "Stages each exposure under IFRS 9 from days past due (or due/as-of dates) and, if PDs are mapped, a significant increase in credit risk.",
         "fields": {
@@ -23,12 +44,16 @@ SPECS = {
                 R("lgd", "Loss given default (0–1)", required=False),
                 R("payment_date", "Report / as-of date", "date", False),
                 R("due_date", "Due date", "date", False),
+                R("lifetime_pd", "Lifetime PD (0–1), for stage 2", required=False,
+                  help="Or map the remaining term to derive it from the 12-month PD"),
+                R("remaining_term_years", "Remaining term (years)", required=False),
                 R("pd_current", "Current PD", required=False, help="With PD at origination: SICR test"),
                 R("pd_origination", "PD at origination", required=False)]},
             "thresholds": {"kind": "numbermap", "label": "Staging thresholds", "items": [
                 {"key": "stage2_threshold", "label": "Stage 2 from (days past due)", "default": 30},
                 {"key": "stage3_threshold", "label": "Stage 3 from (days past due)", "default": 90},
-                {"key": "sicr_pd_multiplier", "label": "SICR: PD increase multiple", "default": 2.0}]},
+                {"key": "sicr_pd_multiplier", "label": "SICR: PD increase multiple", "default": 2.0},
+                {"key": "stage3_pd", "label": "Stage 3 (credit-impaired) PD", "default": 1.0}]},
         }},
     "ifrs9_scenario_ecl": {
         "intro": "Probability-weighted expected credit loss across scenarios, optionally compared with management's booked ECL.",
@@ -48,7 +73,9 @@ SPECS = {
             R("payment", "Periodic payment"), R("periods", "Remaining periods"),
             R("management_ibr", "Management's IBR (e.g. 0.05)"), R("benchmark_ibr", "Benchmark IBR", required=False),
             R("initial_direct_costs", "Initial direct costs", required=False),
-            R("lease_incentives", "Lease incentives", required=False)]}}},
+            R("lease_incentives", "Lease incentives", required=False),
+            R("booked_liability", "Booked lease liability", required=False,
+              help="Compared with the recalculation; differences above the tolerance are flagged")]}}},
     "ias2_nrv_writedown": {
         "intro": "Compares carrying cost with net realisable value and computes the write-down IAS 2 requires.",
         "fields": {"mapping": {"kind": "roles", "label": "Column mapping", "roles": [
@@ -86,7 +113,17 @@ SPECS = {
                                  "templates": {
                                      "Procure to pay": [["Create Vendor", "Pay Vendor"], ["Create PO", "Approve PO"], ["Receive Goods", "Approve Invoice"]],
                                      "Order to cash": [["Create Customer", "Approve Credit Limit"], ["Create Sales Order", "Edit Price Master"], ["Post Payment", "Issue Credit Memo"]],
-                                     "General ledger": [["Create Journal Entry", "Post Journal Entry"], ["Open Period", "Close Period"]]}}}},
+                                     "General ledger": [["Create Journal Entry", "Post Journal Entry"], ["Open Period", "Close Period"]]}},
+                   "object_column": {"kind": "column", "required": False, "label": "Same object column",
+                                     "help": "Vendor, invoice or journal ID: only conflicts on the same object count"},
+                   "date_column": {"kind": "column", "required": False, "label": "Date column (for a time window)"},
+                   "window_days": {"kind": "float", "required": False, "label": "All within days"},
+                   "mitigations": {"kind": "table", "required": False, "label": "Mitigating controls",
+                                   "help": "A breach by this user is reported as mitigated, with the control's reference",
+                                   "columns": [{"k": "user", "kind": "text", "w": 0.3, "ph": "User"},
+                                               {"k": "conflict", "kind": "text", "w": 0.3, "ph": "Conflict (blank = any)"},
+                                               {"k": "reference", "kind": "text", "w": 0.4, "ph": "Control reference"}],
+                                   "blank": {"user": "", "conflict": "", "reference": ""}, "default": []}}},
     "sox_access_review": {
         "intro": "Flags accounts that are still active for terminated or inactive users.",
         "fields": {"status_column": {"kind": "column", "required": True, "label": "Employment status column"},
@@ -109,6 +146,33 @@ def apply_spec(op_id: str, fields: list) -> list:
             if over["kind"] == "numbermap":
                 f["default"] = {i["key"]: i["default"] for i in over["items"]}
     return fields
+
+
+def coerce_table(columns: list, rows) -> list:
+    """Rows from a table field: numbers parsed per column type, fully empty
+    rows dropped. A cell that should be a number and isn't is an error."""
+    out = []
+    for r in rows or []:
+        row, empty = {}, True
+        for c in columns:
+            raw = r.get(c["k"], "")
+            raw = "" if raw is None else str(raw).strip()
+            if raw != "":
+                empty = False
+            if c.get("type") in ("number", "int"):
+                if raw == "":
+                    row[c["k"]] = None
+                else:
+                    try:
+                        num = float(raw.replace(",", ""))
+                    except ValueError:
+                        raise ValueError(f"'{raw}' is not a number ({c.get('ph') or c['k']})")
+                    row[c["k"]] = int(num) if c["type"] == "int" else num
+            else:
+                row[c["k"]] = raw
+        if not empty:
+            out.append(row)
+    return out
 
 
 def coerce(kind: str, v):

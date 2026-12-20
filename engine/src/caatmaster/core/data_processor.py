@@ -103,6 +103,21 @@ def validate_step_inputs(df: pl.DataFrame, operation_id: str, params: Dict[str, 
     return out
 
 
+def plain_metrics(value: Any) -> Any:
+    """Numpy scalars in step metrics become plain Python values, so
+    run.json, the .caat file and reports serialise them as they read."""
+    if isinstance(value, dict):
+        return {k: plain_metrics(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(plain_metrics(v) for v in value)
+    if type(value).__module__ == "numpy" and hasattr(value, "item"):
+        try:
+            return value.item()
+        except (ValueError, TypeError):
+            return value
+    return value
+
+
 def blank_expr(col: "pl.Expr") -> "pl.Expr":
     """True where a value is missing: null, empty text, or only spaces. A
     test for "no description" or "no approver" must catch all three; an
@@ -375,6 +390,15 @@ class DataProcessor:
             )
         elif operation_id == 'ifrs9_staging':
             return self.ifrs9_staging(df, params.get('mapping', {}), params.get('thresholds', {}))
+        elif operation_id == 'ifrs9_provision_matrix':
+            from caatmaster.services.ifrs9_service import IFRS9Service
+            return IFRS9Service().provision_matrix(
+                df, params.get('mapping', {}), params.get('buckets') or [],
+                reporting_date=params.get('reporting_date') or None,
+                forward_looking_adjustment_pct=float(params.get('forward_looking_adjustment_pct') or 0.0),
+                booked_allowance=params.get('booked_allowance') if params.get('booked_allowance') not in ("", None) else None,
+                tolerance_pct=float(params.get('tolerance_pct') if params.get('tolerance_pct') is not None else 5.0),
+                metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'ifrs9_scenario_ecl':
             return self.ifrs9_scenario_ecl(
                 df, params.get('mapping', {}), params.get('weights'),
@@ -390,13 +414,23 @@ class DataProcessor:
             )
 
         # SOX operations
+        elif operation_id == 'analytical_expectation':
+            from caatmaster.services.analytical_procedures import analytical_expectation
+            cc = params.get('comparison_columns') or []
+            return analytical_expectation(
+                df, params.get('actual_column'), params.get('method', 'prior_year'),
+                [cc] if isinstance(cc, str) else list(cc),
+                threshold_amount=params.get('threshold_amount'), threshold_pct=params.get('threshold_pct'),
+                adjustment_pct=params.get('adjustment_pct') or 0, account_column=params.get('account_column') or None,
+                metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'sox_sod_analysis':
-            return self.sox_sod_analysis(
-                df, 
-                params.get('user_column'), 
-                params.get('action_column'),
-                params.get('conflicts', [])
-            )
+            from caatmaster.services.sox_service import SoxService
+            wd = params.get('window_days')
+            return SoxService().analyze_sod_conflicts(
+                df, params.get('user_column'), params.get('action_column'), params.get('conflicts', []),
+                object_col=params.get('object_column') or None, date_col=params.get('date_column') or None,
+                window_days=float(wd) if wd not in (None, "") else None,
+                mitigations=params.get('mitigations') or None, metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'coso_risk_heatmap':
             return self.coso_risk_heatmap(
                 df,
@@ -423,9 +457,11 @@ class DataProcessor:
                 params.get('flag_threshold_pp', 2.0),
             )
         elif operation_id == 'ifrs16_lease_liability':
-            return self.ifrs16_lease_liability(
-                df, params.get('mapping', {}), params.get('threshold_bps', 50.0)
-            )
+            from caatmaster.services.ifrs16_service import IFRS16Service
+            return IFRS16Service().calculate_lease_liability(
+                df, params.get('mapping', {}), params.get('threshold_bps', 50.0),
+                payment_timing=params.get('payment_timing') or 'arrears',
+                tolerance_pct=params.get('tolerance_pct', 1.0), metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'ifrs15_margin_cusum':
             return self.ifrs15_margin_cusum(
                 df,
@@ -529,6 +565,22 @@ class DataProcessor:
             return self._call_mapped_method(self.audit_duplicate_detection, df, params)
         elif operation_id == 'audit_gap_analysis':
             return self._call_mapped_method(self.audit_gap_analysis, df, params, metrics_sink=params.get('_metrics_sink'))
+        elif operation_id == 'sample_evaluation_mus':
+            from caatmaster.services.audit_sampling import evaluate_mus
+            return evaluate_mus(df, params['book_column'], params['audited_column'], params.get('population_book_value'),
+                                params.get('sample_size') or None, float(params.get('confidence_pct') or 95.0),
+                                params.get('tolerable_misstatement'), metrics_sink=params.get('_metrics_sink'))
+        elif operation_id == 'sample_evaluation_attributes':
+            from caatmaster.services.audit_sampling import evaluate_attributes
+            return evaluate_attributes(df, params['deviation_column'], float(params.get('confidence_pct') or 95.0),
+                                       params.get('tolerable_rate_pct'), params.get('population_size') or None,
+                                       metrics_sink=params.get('_metrics_sink'))
+        elif operation_id == 'sample_evaluation_cvs':
+            from caatmaster.services.audit_sampling import evaluate_classical
+            return evaluate_classical(df, params['book_column'], params['audited_column'], int(params['population_size']),
+                                      float(params['population_book_total']), params.get('selection_method', ''),
+                                      params.get('method') or 'difference', float(params.get('confidence_pct') or 95.0),
+                                      params.get('tolerable_misstatement'), metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'tb_integrity_check':
             return self._call_mapped_method(self.tb_integrity_check, df, params, metrics_sink=params.get('_metrics_sink'))
         elif operation_id == 'audit_sequence_check':
@@ -2723,11 +2775,11 @@ class DataProcessor:
             raise ValueError("Trial balance check: give a signed balance column, or debit and credit columns")
         checks = []
         net = float(df.select(cy.sum()).item() or 0.0)
-        checks.append({"name": "Trial balance nets to zero (current year)", "passed": abs(net) <= tolerance,
+        checks.append({"name": "Trial balance nets to zero (current year)", "passed": bool(abs(net) <= tolerance),
                        "detail": f"nets to {net:,.2f}" + ("" if abs(net) <= tolerance else f"; tolerance {tolerance:,.2f}")})
         if prior_balance_column:
             pnet = float(df.select(pl.col(prior_balance_column).cast(pl.Float64, strict=False).fill_null(0).sum()).item() or 0.0)
-            checks.append({"name": "Trial balance nets to zero (prior year)", "passed": abs(pnet) <= tolerance,
+            checks.append({"name": "Trial balance nets to zero (prior year)", "passed": bool(abs(pnet) <= tolerance),
                            "detail": f"nets to {pnet:,.2f}"})
         issue = pl.lit(False)
         reason = pl.lit(None, dtype=pl.Utf8)
@@ -2740,8 +2792,8 @@ class DataProcessor:
                       .when(dup).then(pl.lit("account code appears more than once")).otherwise(None))
             n_missing = int(df.select(missing.sum()).item())
             n_dup = int(df.select(dup.sum()).item())
-            checks.append({"name": "Every account has a code", "passed": n_missing == 0, "detail": f"{n_missing:,} without a code"})
-            checks.append({"name": "No account code repeated", "passed": n_dup == 0, "detail": f"{n_dup:,} rows share a code"})
+            checks.append({"name": "Every account has a code", "passed": bool(n_missing == 0), "detail": f"{n_missing:,} without a code"})
+            checks.append({"name": "No account code repeated", "passed": bool(n_dup == 0), "detail": f"{n_dup:,} rows share a code"})
         if metrics_sink is not None:
             metrics_sink["checks"] = checks
             metrics_sink["tb_net"] = net
@@ -3728,10 +3780,14 @@ class DataProcessor:
             (pl.lit(ref_date) - pl.col(date_column).cast(pl.Date, strict=False)).dt.total_days().alias("_age_days")
         )
 
-        labels = ["Not yet due"] if boundaries[0] <= 0 else [f"< {boundaries[0]} days"]
+        # Buckets are right-closed - (0, 30] is ages 1 to 30 - so the labels
+        # say exactly that, in whole days ("1–30 days", not "0.0-30.0 days").
+        g = lambda v: f"{v:g}"
+        nxt = lambda v: g(v + 1) if float(v).is_integer() else f"over {g(v)}"
+        labels = ["Not yet due"] if boundaries[0] <= 0 else [f"Up to {g(boundaries[0])} days"]
         for i in range(len(boundaries) - 1):
-            labels.append(f"{boundaries[i]}-{boundaries[i+1]} days")
-        labels.append(f"{boundaries[-1]}+ days")
+            labels.append(f"{nxt(boundaries[i])}–{g(boundaries[i+1])} days")
+        labels.append(f"Over {g(boundaries[-1])} days")
 
         working = working.with_columns(
             pl.col("_age_days").cut(boundaries, labels=labels).alias("_age_bucket")
@@ -4459,7 +4515,7 @@ class TransformationPipeline:
                     call_params
                 )
                 step.execution_time = time.perf_counter() - start_time
-                step.metrics = metrics_sink
+                step.metrics = plain_metrics(metrics_sink)
             else:
                 # Disabled steps pass the dataframe through unchanged —
                 # lets a user turn a step off without losing/reordering it.

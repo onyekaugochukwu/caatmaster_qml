@@ -14,7 +14,7 @@ Window {
     color: theme.t.app
     title: backend.hasProject ? backend.projectName + (backend.dirty ? " •" : "") + " – CaatMaster" : "CaatMaster"
 
-    property string screen: ["split", "operation", "palette", "ai", "aisettings", "report", "import"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
+    property string screen: ["split", "operation", "palette", "ai", "aisettings", "report", "import", "materiality"].indexOf(initialScreen) >= 0 ? "workspace" : initialScreen
     property bool closing: false
 
     // ------------------------------------------------------------ commands
@@ -174,6 +174,7 @@ Window {
 
     SplitColumnDialog { id: splitDialog }
     OperationDialog { id: opDialog }
+    MaterialityDialog { id: materialityDialog }
     NewProjectDialog { id: newProject; onClosed: if (backend.hasProject && win.screen === "home") go("workspace") }
     ImportDialog { id: importer; anchors.fill: parent }
     PromptDialog { id: prompt; property var onAcceptedFn: null; onAccepted: function(t) { if (onAcceptedFn) onAcceptedFn(t) } }
@@ -222,6 +223,7 @@ Window {
         else if (initialScreen === "operation") openOperation(initialOp || "filter_advanced", {})
         else if (initialScreen === "ai") aiPanel.shown = true
         else if (initialScreen === "aisettings") aiSettings.open()
+        else if (initialScreen === "materiality") materialityDialog.open()
         else if (initialScreen === "import" && initialFile) importer.startWith(initialFile)
         else if (initialScreen === "report") backend.openStepReport(backend.datasetId, backend.stepCount)
     }

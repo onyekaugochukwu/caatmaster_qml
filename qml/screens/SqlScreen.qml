@@ -103,6 +103,8 @@ Item {
             RowLayout { Layout.fillWidth: true; Layout.leftMargin: 4
                 Text { text: "Parameters"; color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 13; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
+                Btn { kind: "ghost"; compact: true; iconName: "hash"; text: "Materiality"; enabled: backend.hasProject
+                      onClicked: materialityDialog.open() }
                 Btn { kind: "ghost"; compact: true; iconName: "plus"; implicitWidth: 26; enabled: backend.hasProject
                       onClicked: { prompt.title = "New parameter"; prompt.message = "Reference it in SQL and steps as {{name}}. Enter name=value, e.g. materiality=25000000"
                                    prompt.inputLabel = "Parameter"; prompt.inputText = ""; prompt.confirmText = "Add"; prompt.danger = false

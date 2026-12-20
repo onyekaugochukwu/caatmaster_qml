@@ -15,6 +15,7 @@ Toolkit-free: no Qt, no Excel.
 from __future__ import annotations
 
 import json
+import re
 import math
 from typing import Any, Callable, Dict, List, Optional
 
@@ -182,7 +183,9 @@ def coerce(op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
             if f["required"] and kind != "bool":
                 raise ValueError(f"{f['label']} is required")
             continue
-        if kind == "int":
+        if kind in ("int", "float") and isinstance(v, str) and re.match(r"^\s*\{\{\s*[A-Za-z_]\w*\s*\}\}\s*$", v):
+            v = v.strip()                       # {{parameter}}: resolved when the step runs
+        elif kind == "int":
             v = int(float(v))
         elif kind == "float":
             v = float(v)
@@ -212,6 +215,11 @@ def coerce(op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
                  if r.get("old_name") and r.get("new_name")]
         elif kind == "mapping":
             v = {str(r["from"]): r["to"] for r in v if str(r.get("from", "")) != ""} if isinstance(v, list) else v
+        elif kind == "table":
+            from caatmaster.services.operation_wizards import coerce_table
+            v = coerce_table(f.get("columns", []), v if isinstance(v, list) else [])
+            if f["required"] and not v:
+                raise ValueError(f"{f['label']} is required")
         elif kind in ("roles", "numbermap", "conflicts"):
             from caatmaster.services.operation_wizards import coerce as _wcoerce
             v = _wcoerce(kind, v)

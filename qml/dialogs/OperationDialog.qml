@@ -119,7 +119,7 @@ Modal {
                             sourceComponent: ({ column: cColumn, rightColumn: cColumn, dataset: cSelect, select: cSelect, columns: cMulti,
                                                 datasets: cMulti, multiselect: cMulti, bool: cBool, int: cNumber, float: cNumber,
                                                 longtext: cLong, json: cLong, conditions: cConditions, renames: cRenames,
-                                                mapping: cMapping, roles: cRoles, numbermap: cNumbers, conflicts: cConflicts })[fieldBox.modelData.kind] || cText
+                                                mapping: cMapping, roles: cRoles, numbermap: cNumbers, conflicts: cConflicts, table: cTable })[fieldBox.modelData.kind] || cText
                         }
                         Text { visible: fieldBox.modelData.help !== ""; Layout.fillWidth: true; wrapMode: Text.Wrap; text: fieldBox.modelData.help
                                color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
@@ -323,6 +323,12 @@ Modal {
                 blank: ({ a: "", b: "", c: "", severity: "High" }); addLabel: "Add conflict" }
         } }
 
+    // A table of rows whose columns come from the operation's spec
+    // (provision-matrix buckets, mitigating controls, ...).
+    Component { id: cTable
+        RowsEditor { fieldKey: parent.f.key; columns: parent.f.columns || []
+                     blank: parent.f.blank || ({}); addLabel: "Add row" } }
+
     component RowsEditor: ColumnLayout {
         id: re
         property string fieldKey
@@ -343,7 +349,7 @@ Modal {
                     Loader {
                         required property var modelData
                         Layout.fillWidth: true; Layout.preferredWidth: modelData.w * 100; Layout.minimumWidth: 40
-                        sourceComponent: modelData.kind === "text" ? reText : reSelect
+                        sourceComponent: (modelData.kind === "column" || modelData.kind === "select" || modelData.kind === "op") ? reSelect : reText
                         property var spec: modelData
                         property int rowIndex: rowItem.index
                     }
@@ -354,9 +360,12 @@ Modal {
         }
         Btn { kind: "ghost"; compact: true; iconName: "plus"; text: re.addLabel
               onClicked: { var a = re.rows.slice(); a.push(JSON.parse(JSON.stringify(re.blank))); root.setValue(re.fieldKey, a) } }
+        IntValidator { id: intOnly }
+        RegularExpressionValidator { id: numOnly; regularExpression: /^-?[0-9]*[.]?[0-9]*$/ }
         Component { id: reText
             Field { implicitHeight: 32; font.pixelSize: 12; placeholderText: parent.spec.ph || ""
-                    text: (re.rows[parent.rowIndex] || {})[parent.spec.k] || ""
+                    text: { var v = (re.rows[parent.rowIndex] || {})[parent.spec.k]; return v === undefined || v === null ? "" : String(v) }
+                    validator: parent.spec.type === "int" ? intOnly : parent.spec.type === "number" ? numOnly : null
                     onTextEdited: re.update(parent.rowIndex, parent.spec.k, text) } }
         Component { id: reSelect
             SelectBox { implicitHeight: 32; font.pixelSize: 12

@@ -472,12 +472,33 @@ OPERATION_REGISTRY = {
         "display_name": "IFRS 9 Staging",
         "type": TransformationStepType.CALCULATE,
         "category": "financial",
-        "description": "Classify loans into Stages 1, 2, 3 based on DPD and calculate ECL",
+        "description": "Classify loans into Stages 1, 2, 3 by days past due (and PD deterioration), and calculate "
+                       "expected credit losses by stage: 12-month for stage 1, lifetime for stages 2 and 3",
         "parameter_schema": {
             "mapping": {"type": "dict", "label": "Column Mapping"},
             "thresholds": {"type": "dict", "label": "Staging Thresholds"}
         },
         "creates_columns": True
+    },
+    "ifrs9_provision_matrix": {
+        "display_name": "IFRS 9 Provision Matrix (simplified approach)",
+        "type": TransformationStepType.CALCULATE,
+        "category": "financial",
+        "description": "Lifetime expected credit losses on trade receivables from loss rates by days past due "
+                       "(IFRS 9 5.5.15), with an optional forward-looking adjustment, compared with the booked allowance.",
+        "parameter_schema": {
+            "mapping": {"type": "dict", "label": "Column Mapping"},
+            "buckets": {"type": "list[dict]", "label": "Ageing buckets and loss rates"},
+            "reporting_date": {"type": "string", "required": False, "label": "Reporting date (if mapping due dates)",
+                               "placeholder": "2026-12-31"},
+            "forward_looking_adjustment_pct": {"type": "number", "required": False, "default": 0.0,
+                                               "label": "Forward-looking adjustment to loss rates (%)", "min": -100},
+            "booked_allowance": {"type": "number", "required": False, "label": "Allowance booked by management"},
+            "tolerance_pct": {"type": "number", "required": False, "default": 5.0,
+                              "label": "Acceptable difference from booked (%)", "min": 0},
+        },
+        "creates_columns": ["ifrs9_bucket", "ifrs9_loss_rate_pct", "ifrs9_ecl_amount"],
+        "requires_specific_dialog": True,
     },
     "ifrs9_scenario_ecl": {
         "display_name": "IFRS 9 Scenario-Weighted ECL",
@@ -525,9 +546,13 @@ OPERATION_REGISTRY = {
         "description": "Calculate lease liability/ROU asset from a lease schedule and flag an IBR that deviates from a benchmark rate",
         "parameter_schema": {
             "mapping": {"type": "dict", "label": "Column Mapping"},
-            "threshold_bps": {"type": "number", "default": 50.0, "label": "IBR Flag Threshold (bps)"}
+            "threshold_bps": {"type": "number", "default": 50.0, "label": "IBR Flag Threshold (bps)"},
+            "payment_timing": {"type": "string", "default": "arrears", "options": ["arrears", "advance"],
+                               "label": "Payments made"},
+            "tolerance_pct": {"type": "number", "default": 1.0, "label": "Booked liability tolerance %", "min": 0}
         },
-        "creates_columns": ["ifrs16_lease_liability", "ifrs16_rou_asset", "ifrs16_benchmark_liability",
+        "creates_columns": ["ifrs16_lease_liability", "ifrs16_booked_difference", "ifrs16_booked_flag",
+                             "ifrs16_rou_asset", "ifrs16_benchmark_liability",
                              "ifrs16_ibr_deviation_bps", "ifrs16_liability_understatement", "ifrs16_ibr_flag"],
         "requires_specific_dialog": True
     },
@@ -643,7 +668,11 @@ OPERATION_REGISTRY = {
         "parameter_schema": {
             "user_column": {"type": "column", "label": "User ID Column"},
             "action_column": {"type": "column", "label": "Action/Role Column"},
-            "conflicts": {"type": "list", "label": "Conflict Rules"}
+            "conflicts": {"type": "list", "label": "Conflict Rules"},
+            "object_column": {"type": "column", "required": False, "label": "Same object (vendor, invoice, journal) column"},
+            "date_column": {"type": "column", "required": False, "label": "Date column (for a time window)"},
+            "window_days": {"type": "number", "required": False, "label": "Within days", "min": 0},
+            "mitigations": {"type": "list[dict]", "required": False, "label": "Mitigating controls"}
         },
         "creates_columns": ["sod_conflict_found", "sod_conflict_detail"],
         "requires_specific_dialog": True
@@ -1281,6 +1310,74 @@ OPERATION_REGISTRY = {
             "flag_column": {"type": "string", "required": False, "default": "is_duplicate", "label": "Flag Column"}
         },
         "creates_columns": ["{output_column}", "{flag_column}"]
+    },
+    "sample_evaluation_mus": {
+        "display_name": "Evaluate MUS Sample (ISA 530)",
+        "type": TransformationStepType.CALCULATE,
+        "category": "statistics",
+        "description": "Monetary unit sample evaluation: projected misstatement and upper misstatement limit "
+                       "(basic precision plus incremental allowance, top stratum at actual), against tolerable misstatement.",
+        "parameter_schema": {
+            "book_column": {"type": "column", "required": True, "label": "Book value column"},
+            "audited_column": {"type": "column", "required": True, "label": "Audited value column"},
+            "population_book_value": {"type": "number", "required": True, "label": "Population book value (total)"},
+            "sample_size": {"type": "int", "required": False, "label": "Selections the interval was based on (blank = rows)", "min": 1},
+            "confidence_pct": {"type": "number", "required": False, "default": 95.0, "label": "Confidence (%)", "min": 50, "max": 99.9},
+            "tolerable_misstatement": {"type": "number", "required": False, "label": "Tolerable misstatement",
+                                       "placeholder": "{{performance_materiality}}"},
+        },
+        "creates_columns": ["mus_misstatement", "mus_top_stratum", "mus_tainting", "mus_projected_misstatement", "mus_misstatement_flag"],
+    },
+    "sample_evaluation_attributes": {
+        "display_name": "Evaluate Control Test Sample (attributes)",
+        "type": TransformationStepType.CALCULATE,
+        "category": "statistics",
+        "description": "Test of controls: sample deviation rate and upper deviation limit (exact binomial) "
+                       "against the tolerable deviation rate.",
+        "parameter_schema": {
+            "deviation_column": {"type": "column", "required": True, "label": "Deviation column (yes/no)"},
+            "confidence_pct": {"type": "number", "required": False, "default": 95.0, "label": "Confidence (%)", "min": 50, "max": 99.9},
+            "tolerable_rate_pct": {"type": "number", "required": False, "label": "Tolerable deviation rate (%)", "min": 0, "max": 100},
+            "population_size": {"type": "int", "required": False, "label": "Population size", "min": 1},
+        },
+        "creates_columns": ["attribute_deviation_flag"],
+    },
+    "sample_evaluation_cvs": {
+        "display_name": "Evaluate Sample: Classical Variables",
+        "type": TransformationStepType.CALCULATE,
+        "category": "statistics",
+        "description": "Mean-per-unit, difference or ratio estimation for random, systematic or stratified samples "
+                       "(not monetary-unit samples).",
+        "parameter_schema": {
+            "book_column": {"type": "column", "required": True, "label": "Book value column"},
+            "audited_column": {"type": "column", "required": True, "label": "Audited value column"},
+            "population_size": {"type": "int", "required": True, "label": "Population size (items)", "min": 1},
+            "population_book_total": {"type": "number", "required": True, "label": "Population book value (total)"},
+            "selection_method": {"type": "string", "required": True, "label": "How the sample was selected",
+                                 "options": ["random", "systematic", "stratified", "monetary_unit"]},
+            "method": {"type": "string", "required": False, "default": "difference", "label": "Estimation method",
+                       "options": ["difference", "ratio", "mean_per_unit"]},
+            "confidence_pct": {"type": "number", "required": False, "default": 95.0, "label": "Confidence (%)", "min": 50, "max": 99.9},
+            "tolerable_misstatement": {"type": "number", "required": False, "label": "Tolerable misstatement"},
+        },
+        "creates_columns": ["cvs_misstatement"],
+    },
+    "analytical_expectation": {
+        "display_name": "Analytical procedures (expectation vs actual)",
+        "description": "Builds an expectation from prior year, budget, an average or a trend, compares it with the actual amount and flags differences above your threshold. The threshold can be an amount such as {{performance_materiality}}, a % of the expectation, or both (the smaller is used).",
+        "category": "audit",
+        "type": TransformationStepType.CALCULATE,
+        "creates_columns": ["ap_expectation", "ap_difference", "ap_difference_pct", "ap_threshold", "ap_exceeds_threshold"],
+        "parameter_schema": {
+            "actual_column": {"type": "column", "required": True, "label": "Actual amount"},
+            "method": {"type": "string", "required": True, "label": "Expectation from",
+                       "options": ["prior_year", "budget", "average", "trend"], "default": "prior_year"},
+            "comparison_columns": {"type": "list[column]", "required": True, "label": "Prior period / budget columns (oldest first)"},
+            "threshold_amount": {"type": "number", "required": False, "label": "Threshold amount", "min": 0},
+            "threshold_pct": {"type": "number", "required": False, "label": "Threshold % of expectation", "min": 0},
+            "adjustment_pct": {"type": "number", "required": False, "label": "Adjust expectation by %", "default": 0},
+            "account_column": {"type": "column", "required": False, "label": "Account column"},
+        },
     },
     "tb_integrity_check": {
         "display_name": "Trial Balance Integrity",

@@ -14,99 +14,140 @@ class SoxService:
         df: pl.DataFrame,
         user_col: str,
         action_col: str,
-        conflicts: List[Dict[str, Any]]
+        conflicts: List[Dict[str, Any]],
+        object_col: Optional[str] = None,
+        date_col: Optional[str] = None,
+        window_days: Optional[float] = None,
+        mitigations: Optional[List[Dict[str, Any]]] = None,
+        metrics_sink: Optional[Dict[str, Any]] = None,
     ) -> pl.DataFrame:
-        """
-        Analyze Segregation of Duties (SoD) conflicts within a transaction log.
+        """Segregation of duties conflicts in an activity log (who did what)
+        or a role-assignment table (who can do what).
 
-        Args:
-            df: Input Transaction Log DataFrame
-            user_col: Column containing User IDs
-            action_col: Column containing Activity/Action names
-            conflicts: List of conflict rules. Either the legacy pairwise form,
-                       e.g. {"role_a": "Create Vendor", "role_b": "Pay Vendor"},
-                       or an N-way toxic combination via "roles":
-                       {"roles": ["Create Vendor", "Approve Invoice", "Process Payment"],
-                        "severity": "Critical"} — flags a user only if they hold
-                       EVERY role in the list, not just any two of them.
+        A conflict rule lists two or more roles/actions; a user breaches it
+        by performing (or holding) all of them. Narrowing options:
+          object_col   the roles must be performed on the same object -
+                       the same vendor, invoice or journal - so "created
+                       vendor V1 and paid vendor V1" counts, "created V1,
+                       paid V2" doesn't
+          date_col + window_days
+                       all the roles must fall within that many days
+        mitigations: [{"user", "conflict" (optional text matching the rule,
+            blank = any), "reference" (the mitigating control)}]: a breach by
+            that user is reported as mitigated, not as an open conflict.
 
-        Returns:
-            DataFrame with new columns flagging conflicts:
-            - sod_conflict_found (bool)
-            - sod_conflict_detail (str)
+        Columns added: sod_conflict_found (an open, unmitigated conflict on
+        this row), sod_conflict_detail, sod_mitigated, sod_mitigation. Only
+        the rows that make up a breach are flagged.
         """
         if not user_col or not action_col or user_col not in df.columns or action_col not in df.columns:
             raise ValueError(f"Segregation of duties: map the user and action columns (got {user_col!r}, {action_col!r})")
+        for c, what in ((object_col, "object"), (date_col, "date")):
+            if c and c not in df.columns:
+                raise ValueError(f"Segregation of duties: {what} column {c!r} isn't in the data")
+        if window_days is not None and not date_col:
+            raise ValueError("Segregation of duties: a time window needs the date column")
 
-        # Strategy:
-        # 1. Group by User to get list of unique actions per user
-        # 2. Identify Users who violate rules
-        # 3. Join back to original transaction log to flag rows
-
-        # Get unique actions per user
-        user_actions = (
-            df.lazy()
-            .group_by(user_col, maintain_order=True)
-            .agg(pl.col(action_col).unique(maintain_order=True).alias("actions_set"))
-            .collect()
-        )
-
-        # Analyze conflicts
-        violating_users = {} # UserID -> List of violation descriptions
-
-        # Convert to python dict for faster iteration over rules
-        # (Polars is fast, but looping over complex rules is easier in python for lists)
-        user_map = dict(zip(user_actions[user_col], user_actions["actions_set"]))
-
-        # Normalize each rule to a list of 2+ roles that must ALL be present -
-        # accepts the legacy role_a/role_b pair alongside the newer "roles"
-        # list so existing saved Audit Programs keep working unmodified.
-        normalized_rules = []
-        for rule in conflicts:
-            roles = rule.get("roles")
-            if not roles:
-                roles = [rule.get("role_a"), rule.get("role_b")]
-            roles = [str(r) for r in roles if r is not None]
+        rules = []
+        for rule in conflicts or []:
+            roles = rule.get("roles") or [rule.get("role_a"), rule.get("role_b")]
+            roles = [str(r) for r in roles if r not in (None, "")]
             if len(roles) >= 2:
-                normalized_rules.append({"roles": roles, "severity": rule.get("severity", "High")})
+                rules.append({"roles": roles, "severity": rule.get("severity", "High"),
+                              "label": f"{rule.get('severity', 'High')}: {' + '.join(roles)}"})
+        if not rules:
+            raise ValueError("Segregation of duties: give at least one conflict rule with two or more roles")
 
-        for user, actions in user_map.items():
-            # On some Polars versions, iterating a List-dtype column's
-            # values (as this zip does) yields a Series per row rather
-            # than a plain Python list - `if not actions` on a Series
-            # raises ("truth value is ambiguous") instead of testing
-            # emptiness, so normalize explicitly first.
-            actions_list = actions.to_list() if hasattr(actions, "to_list") else list(actions or [])
-            if not actions_list:
+        cols = [pl.col(user_col).cast(pl.Utf8).alias("_u"), pl.col(action_col).cast(pl.Utf8).alias("_a")]
+        if object_col:
+            cols.append(pl.col(object_col).cast(pl.Utf8).alias("_o"))
+        if date_col and window_days is not None:
+            d = df[date_col]
+            if d.dtype == pl.Utf8:
+                d = d.str.to_datetime(strict=False)
+            elif d.dtype == pl.Date:
+                d = d.cast(pl.Datetime)
+            if d.dtype not in (pl.Datetime, pl.Datetime("us"), pl.Datetime("ns"), pl.Datetime("ms")) and not isinstance(d.dtype, pl.Datetime):
+                raise ValueError(f"Segregation of duties: date column {date_col!r} doesn't hold dates")
+            cols.append(pl.lit(d).alias("_t"))
+        work = df.select(cols).with_row_index("_r")
+        keys = ["_u"] + (["_o"] if object_col else [])
+        window = float(window_days) if window_days is not None and date_col else None
+
+        row_rules: Dict[int, List[str]] = {}
+        breaches = []                       # (user, object, rule label)
+        for rule in rules:
+            roles = set(rule["roles"])
+            sub = work.filter(pl.col("_a").is_in(list(roles)) & pl.col("_u").is_not_null())
+            if object_col:
+                sub = sub.filter(pl.col("_o").is_not_null())
+            for key, g in sub.group_by(keys, maintain_order=True):
+                if set(g["_a"].to_list()) < roles:
+                    continue
+                rows: List[int]
+                if window is None:
+                    rows = g["_r"].to_list()
+                else:
+                    g = g.drop_nulls("_t").sort("_t")
+                    ts = [t.timestamp() / 86400.0 for t in g["_t"].to_list()]
+                    acts, rids = g["_a"].to_list(), g["_r"].to_list()
+                    hit, counts, left = set(), {}, 0
+                    for right in range(len(ts)):
+                        counts[acts[right]] = counts.get(acts[right], 0) + 1
+                        while ts[right] - ts[left] > window:
+                            counts[acts[left]] -= 1
+                            if counts[acts[left]] == 0:
+                                del counts[acts[left]]
+                            left += 1
+                        if roles <= set(counts):
+                            hit.update(rids[left:right + 1])
+                    rows = sorted(hit)
+                if not rows:
+                    continue
+                key = key if isinstance(key, tuple) else (key,)
+                breaches.append((key[0], key[1] if object_col else None, rule["label"]))
+                for r in rows:
+                    row_rules.setdefault(r, []).append(rule["label"])
+
+        mit = [m for m in (mitigations or []) if str(m.get("user", "")).strip()]
+
+        def mitigation_for(user: str, label: str) -> Optional[str]:
+            for m in mit:
+                if str(m["user"]).strip().lower() == str(user).strip().lower():
+                    want = str(m.get("conflict") or "").strip().lower()
+                    if not want or want in label.lower():
+                        return str(m.get("reference") or "mitigated").strip()
+            return None
+
+        users = work["_u"].to_list()
+        found, detail, mitigated, mitigation = [], [], [], []
+        for r in range(work.height):
+            labels = row_rules.get(r)
+            if not labels:
+                found.append(False); detail.append(None); mitigated.append(False); mitigation.append(None)
                 continue
+            refs = [mitigation_for(users[r], lb) for lb in labels]
+            open_labels = [lb for lb, ref in zip(labels, refs) if ref is None]
+            found.append(bool(open_labels))
+            detail.append("; ".join(dict.fromkeys(labels)))
+            mitigated.append(not open_labels)
+            mitigation.append("; ".join(dict.fromkeys(r_ for r_ in refs if r_)) or None)
 
-            user_violations = []
-            actions_set = set(str(a) for a in actions_list if a is not None)
-
-            for rule in normalized_rules:
-                roles = rule["roles"]
-                severity = rule["severity"]
-
-                # Flag only if the user holds EVERY role in the combination,
-                # not just any two of them - a 3+ role toxic combination
-                # (e.g. "created vendor AND approved invoice AND processed
-                # payment") is a materially different risk from any single
-                # pair of those three, and shouldn't be under-reported as
-                # one.
-                if all(role in actions_set for role in roles):
-                    user_violations.append(f"{severity}: {' + '.join(roles)}")
-
-            if user_violations:
-                violating_users[user] = "; ".join(user_violations)
-
-        # Apply to original dataframe via native expressions rather than
-        # map_elements (a per-row Python callback) - matters once this runs
-        # against a multi-million-row transaction log, not just the small
-        # per-user lookup table.
-        return df.with_columns([
-            pl.col(user_col).is_in(list(violating_users.keys())).alias("sod_conflict_found"),
-            pl.col(user_col).replace_strict(violating_users, default=None).alias("sod_conflict_detail"),
-        ])
+        if metrics_sink is not None:
+            open_b = [b for b in breaches if mitigation_for(b[0], b[2]) is None]
+            metrics_sink["sod"] = {
+                "breaches": len(breaches), "open": len(open_b), "mitigated": len(breaches) - len(open_b),
+                "users_with_open_conflicts": len({b[0] for b in open_b}),
+                "basis": ("same " + object_col if object_col else "any object")
+                         + (f", within {window:g} days" if window is not None else ""),
+                "by_rule": {r["label"]: sum(1 for b in open_b if b[2] == r["label"]) for r in rules},
+            }
+        return df.with_columns(
+            pl.Series("sod_conflict_found", found, dtype=pl.Boolean),
+            pl.Series("sod_conflict_detail", detail, dtype=pl.Utf8),
+            pl.Series("sod_mitigated", mitigated, dtype=pl.Boolean),
+            pl.Series("sod_mitigation", mitigation, dtype=pl.Utf8),
+        )
 
     def access_review_analysis(
         self,

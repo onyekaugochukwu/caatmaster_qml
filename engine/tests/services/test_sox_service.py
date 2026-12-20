@@ -23,18 +23,16 @@ class TestAnalyzeSodConflictsPairwise:
             transaction_log, "user", "action",
             [{"role_a": "Create Vendor", "role_b": "Approve Invoice"}],
         )
-        flags = dict(zip(
-            result["user"].to_list(), result["sod_conflict_found"].to_list()
-        ))
-        assert flags["u1"] is True
-        assert flags["u2"] is True
-        assert flags["u3"] is False
+        flagged = result.filter(pl.col("sod_conflict_found"))
+        assert set(flagged["user"]) == {"u1", "u2"}
+        # Only the rows that make up the conflict are flagged.
+        assert set(flagged["action"]) == {"Create Vendor", "Approve Invoice"}
 
-    def test_no_conflicts_returns_all_false(self, transaction_log):
+    def test_no_conflict_rules_is_an_error(self, transaction_log):
         from caatmaster.services.sox_service import SoxService
 
-        result = SoxService().analyze_sod_conflicts(transaction_log, "user", "action", [])
-        assert not result["sod_conflict_found"].any()
+        with pytest.raises(ValueError, match="at least one conflict rule"):
+            SoxService().analyze_sod_conflicts(transaction_log, "user", "action", [])
 
     def test_missing_columns_raises(self, transaction_log):
         from caatmaster.services.sox_service import SoxService

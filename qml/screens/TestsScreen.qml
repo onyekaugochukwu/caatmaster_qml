@@ -13,9 +13,9 @@ Item {
     readonly property var groups: [
         { title: "Fraud & anomaly", icon: "flag", ops: ["audit_benford_law", "audit_duplicate_detection", "audit_round_numbers", "audit_outlier_detection", "audit_gap_analysis", "audit_sequence_check", "ml_anomaly_iforest", "fuzzy_match_datasets"] },
         { title: "Controls", icon: "check", ops: ["sox_sod_analysis", "sox_access_review", "audit_flag_rows", "coso_risk_heatmap"] },
-        { title: "Sampling & stratification", icon: "chart", ops: ["sampling", "stratification", "aging_analysis", "trend_analysis", "top_bottom", "cross_tabulation"] },
-        { title: "Accounting standards", icon: "file", ops: ["ifrs9_staging", "ifrs9_scenario_ecl", "ifrs15_margin_cusum", "ifrs15_timing_gap", "ifrs16_lease_liability", "ias2_nrv_writedown", "ias12_dta_recoverability", "ias21_fx_rate_check", "ias36_implied_growth_rate", "ias37_provision_trend"] },
-        { title: "Financial analysis", icon: "hash", ops: ["tb_integrity_check", "financial_ratios", "reshape_statement_to_concepts", "compare_datasets"] }
+        { title: "Sampling & stratification", icon: "chart", ops: ["sampling", "sample_evaluation_mus", "sample_evaluation_attributes", "sample_evaluation_cvs", "stratification", "aging_analysis", "trend_analysis", "top_bottom", "cross_tabulation"] },
+        { title: "Accounting standards", icon: "file", ops: ["ifrs9_staging", "ifrs9_provision_matrix", "ifrs9_scenario_ecl", "ifrs15_margin_cusum", "ifrs15_timing_gap", "ifrs16_lease_liability", "ias2_nrv_writedown", "ias12_dta_recoverability", "ias21_fx_rate_check", "ias36_implied_growth_rate", "ias37_provision_trend"] },
+        { title: "Financial analysis", icon: "hash", ops: ["tb_integrity_check", "analytical_expectation", "financial_ratios", "reshape_statement_to_concepts", "compare_datasets"] }
     ]
     function opInfo(id) { var ops = backend.operations; for (var i = 0; i < ops.length; i++) if (ops[i].id === id) return ops[i]; return null }
 

@@ -112,36 +112,134 @@ class IFRS9Service:
         expressions.append(stage_expr)
         expressions.append(status_expr)
         
-        # 3. Calculate ECL (Expected Credit Loss)
-        # ECL = EAD * PD * LGD
-        # EAD: Exposure at Default (Outstanding Balance)
-        # PD: Probability of Default
-        # LGD: Loss Given Default
-        
+        # 3. Expected credit loss, by stage (IFRS 9 5.5.3, 5.5.5).
+        #    Stage 1: 12-month expected credit losses  -> 12-month PD
+        #    Stage 2: lifetime expected credit losses  -> lifetime PD
+        #    Stage 3: credit-impaired, lifetime losses -> PD of stage3_pd
+        #             (default 1.0: default has occurred)
+        # ECL = EAD x PD(stage) x LGD. Lifetime PD comes from a mapped column,
+        # or is derived from the 12-month PD over the remaining term as
+        # 1 - (1 - PD12)^years (a constant annual hazard). Stage 2 rows with
+        # neither are an error, never a 12-month figure presented as lifetime.
         ead_col = get_col('exposure')
         pd_col = get_col('pd')
         lgd_col = get_col('lgd')
-        
-        if ead_col and pd_col and lgd_col and \
-           ead_col in df.columns and pd_col in df.columns and lgd_col in df.columns:
-               
-            ecl_expr = (pl.col(ead_col) * pl.col(pd_col) * pl.col(lgd_col)).alias("ifrs9_ecl_amount")
-            expressions.append(ecl_expr)
-            
-            # Coverage Ratio = ECL / EAD
-            cov_expr = (pl.col("ifrs9_ecl_amount") / pl.col(ead_col)).alias("ifrs9_coverage_ratio")
-            # We need to append ecl_expr first to use it, but Polars parallelizes. 
-            # Better to add separate list or use with_columns twice.
-            # We'll return step 1, then step 2
-            
-            df_staged = df.with_columns(expressions)
-            return df_staged.with_columns([
-                (pl.col(ead_col) * pl.col(pd_col) * pl.col(lgd_col)).alias("ifrs9_ecl_amount")
-            ]).with_columns([
-                (pl.col("ifrs9_ecl_amount") / pl.col(ead_col)).alias("ifrs9_coverage_ratio")
-            ])
+        df_staged = df.with_columns(expressions)
+        if not (ead_col and pd_col and lgd_col):
+            return df_staged
 
-        return df.with_columns(expressions)
+        stage3_pd = float((thresholds or {}).get('stage3_pd', 1.0))
+        lifetime_col = get_col('lifetime_pd')
+        term_col = get_col('remaining_term_years')
+        has_stage2 = df_staged.select((pl.col("ifrs9_stage") == 2).any()).item()
+        pd12 = pl.col(pd_col).cast(pl.Float64)
+        if lifetime_col:
+            lifetime = pl.col(lifetime_col).cast(pl.Float64)
+            lifetime_note = "lifetime PD as mapped"
+        elif term_col:
+            lifetime = 1 - (1 - pd12) ** pl.col(term_col).cast(pl.Float64).clip(lower_bound=1.0)
+            lifetime_note = "lifetime PD derived from 12-month PD over the remaining term"
+        elif has_stage2:
+            raise ValueError("IFRS 9: stage 2 exposures need lifetime expected credit losses. "
+                             "Map a lifetime PD column, or the remaining term in years to derive it.")
+        else:
+            lifetime = pd12
+            lifetime_note = ""
+
+        pd_applied = (pl.when(pl.col("ifrs9_stage") == 3).then(pl.lit(stage3_pd))
+                      .when(pl.col("ifrs9_stage") == 2).then(lifetime)
+                      .otherwise(pd12)).clip(0.0, 1.0)
+        basis = (pl.when(pl.col("ifrs9_stage") == 3).then(pl.lit("lifetime (credit-impaired)"))
+                 .when(pl.col("ifrs9_stage") == 2).then(pl.lit("lifetime"))
+                 .otherwise(pl.lit("12-month")))
+        out = df_staged.with_columns(pd_applied.alias("ifrs9_pd_applied"), basis.alias("ifrs9_ecl_basis"))
+        out = out.with_columns(
+            (pl.col(ead_col).cast(pl.Float64) * pl.col("ifrs9_pd_applied") * pl.col(lgd_col).cast(pl.Float64))
+            .alias("ifrs9_ecl_amount"))
+        out = out.with_columns(
+            pl.when(pl.col(ead_col) != 0).then(pl.col("ifrs9_ecl_amount") / pl.col(ead_col)).otherwise(None)
+            .alias("ifrs9_coverage_ratio"))
+        self.last_notes = [lifetime_note] if lifetime_note else []
+        return out
+
+    def provision_matrix(
+        self,
+        df: pl.DataFrame,
+        mapping: Dict[str, str],
+        buckets: List[Dict[str, Any]],
+        reporting_date: Any = None,
+        forward_looking_adjustment_pct: float = 0.0,
+        booked_allowance: Optional[float] = None,
+        tolerance_pct: float = 5.0,
+        metrics_sink: Optional[Dict[str, Any]] = None,
+    ) -> pl.DataFrame:
+        """Simplified approach for trade receivables and contract assets
+        (IFRS 9 5.5.15, B5.5.35): lifetime expected credit losses from a
+        provision matrix of loss rates by days past due.
+
+        mapping: 'amount' (required) and either 'dpd' or 'due_date' (with
+            reporting_date). buckets: [{"label": "Current", "max_days": 0,
+            "loss_rate_pct": 0.5}, {"label": "1-30", "max_days": 30, ...},
+            ..., {"label": "Over 90", "max_days": None, "loss_rate_pct": 40}]
+            in ascending order; the last has no upper limit. Loss rates are
+            the entity's historical rates; forward_looking_adjustment_pct
+            scales them (e.g. 10 = rates 10% higher for expected conditions).
+        booked_allowance: management's allowance, compared with the
+            computed total; a difference above tolerance_pct is a failed check.
+        """
+        amount_col = mapping.get('amount')
+        dpd_col = mapping.get('dpd')
+        due_col = mapping.get('due_date')
+        if not amount_col or amount_col not in df.columns:
+            raise ValueError("Provision matrix: map the receivable amount column")
+        if not buckets:
+            raise ValueError("Provision matrix: give the ageing buckets and their loss rates")
+        if dpd_col and dpd_col in df.columns:
+            dpd = pl.col(dpd_col).cast(pl.Float64)
+        elif due_col and due_col in df.columns and reporting_date:
+            rd = pl.lit(reporting_date).cast(pl.Date) if not isinstance(reporting_date, str) \
+                else pl.lit(reporting_date).str.to_date()
+            dpd = (rd - pl.col(due_col).cast(pl.Date)).dt.total_days().cast(pl.Float64)
+        else:
+            raise ValueError("Provision matrix: map days past due, or the due date with a reporting date")
+        bks = list(buckets)
+        for i, b in enumerate(bks):
+            if b.get("loss_rate_pct") is None:
+                raise ValueError(f"Provision matrix: bucket '{b.get('label', i + 1)}' has no loss rate")
+            if i < len(bks) - 1 and b.get("max_days") is None:
+                raise ValueError("Provision matrix: only the last bucket may have no upper limit")
+        uppers = [b.get("max_days") for b in bks[:-1]]
+        if any(uppers[i] >= uppers[i + 1] for i in range(len(uppers) - 1)):
+            raise ValueError("Provision matrix: buckets must be in ascending order of days past due")
+        factor = 1 + float(forward_looking_adjustment_pct or 0) / 100.0
+        label_expr = pl.lit(bks[-1].get("label", "Last"))
+        rate_expr = pl.lit(float(bks[-1]["loss_rate_pct"]))
+        for b in reversed(bks[:-1]):
+            cond = dpd.fill_null(0) <= float(b["max_days"])
+            label_expr = pl.when(cond).then(pl.lit(b.get("label", f"<= {b['max_days']}"))).otherwise(label_expr)
+            rate_expr = pl.when(cond).then(pl.lit(float(b["loss_rate_pct"]))).otherwise(rate_expr)
+        out = df.with_columns(
+            label_expr.alias("ifrs9_bucket"),
+            (rate_expr * factor).clip(0.0, 100.0).alias("ifrs9_loss_rate_pct"),
+        ).with_columns(
+            (pl.col(amount_col).cast(pl.Float64) * pl.col("ifrs9_loss_rate_pct") / 100.0).alias("ifrs9_ecl_amount"))
+        total = float(out["ifrs9_ecl_amount"].sum() or 0.0)
+        if metrics_sink is not None:
+            by = (out.group_by("ifrs9_bucket", maintain_order=True)
+                  .agg(pl.col(amount_col).cast(pl.Float64).sum().alias("gross"),
+                       pl.col("ifrs9_loss_rate_pct").first().alias("rate_pct"),
+                       pl.col("ifrs9_ecl_amount").sum().alias("ecl")))
+            metrics_sink["provision_matrix"] = {"total_ecl": total, "buckets": by.to_dicts(),
+                                                "forward_looking_adjustment_pct": forward_looking_adjustment_pct}
+            if booked_allowance is not None:
+                booked = float(booked_allowance)
+                diff = total - booked
+                pct = abs(diff) / total * 100.0 if total else (0.0 if booked == 0 else 100.0)
+                metrics_sink["checks"] = [{
+                    "name": "Booked allowance agrees with the provision matrix",
+                    "passed": bool(pct <= float(tolerance_pct)),
+                    "detail": f"matrix {total:,.2f}, booked {booked:,.2f}, difference {diff:,.2f} ({pct:.1f}%)"}]
+        return out
 
     def calculate_scenario_weighted_ecl(
         self,
