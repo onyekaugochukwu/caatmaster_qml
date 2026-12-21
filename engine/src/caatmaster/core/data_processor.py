@@ -92,6 +92,25 @@ def validate_step_inputs(df: pl.DataFrame, operation_id: str, params: Dict[str, 
                 rng = f"between {lo} and {hi}" if lo is not None and hi is not None else (f"at least {lo}" if lo is not None else f"at most {hi}")
                 hint = f" ({spec['range_hint']})" if spec.get("range_hint") else ""
                 problems.append(f"{what} must be {rng}, got {v}{hint}")
+    # {{name}} inside grouped settings (thresholds, weights, rule limits):
+    # resolved the same way, never passed on as text.
+    def resolve(v, where):
+        if isinstance(v, str):
+            m = _PARAM_REF.match(v)
+            if m:
+                if m.group(1) not in project_params:
+                    problems.append(f"{where} refers to {{{{{m.group(1)}}}}}, which isn't a project parameter")
+                    return v
+                return project_params[m.group(1)]
+            return v
+        if isinstance(v, dict):
+            return {k: resolve(x, f"{where}: {k}") for k, x in v.items()}
+        if isinstance(v, list):
+            return [resolve(x, where) for x in v]
+        return v
+    for key, spec in schema.items():
+        if spec.get("type") in ("dict", "list[dict]") and key != "mapping" and out.get(key) not in (None, "", {}, []):
+            out[key] = resolve(out[key], spec.get("label", key))
     if operation_id in ROLE_MAPPING_OPERATIONS and isinstance(out.get("mapping"), dict):
         for role, col in out["mapping"].items():
             need(col, f"mapping for '{role}'")
@@ -389,7 +408,23 @@ class DataProcessor:
                 **{k: v for k, v in params.items() if k not in ['mapping', 'ratios']}
             )
         elif operation_id == 'ifrs9_staging':
-            return self.ifrs9_staging(df, params.get('mapping', {}), params.get('thresholds', {}))
+            out = self.ifrs9_staging(df, params.get('mapping', {}), params.get('thresholds', {}))
+            sink = params.get('_metrics_sink')
+            ead = (params.get('mapping') or {}).get('exposure')
+            if sink is not None and "ifrs9_stage" in out.columns:
+                aggs = [pl.len().alias("loans")]
+                if ead and ead in out.columns:
+                    aggs.append(pl.col(ead).cast(pl.Float64, strict=False).sum().round(2).alias("exposure"))
+                if "ifrs9_ecl_amount" in out.columns:
+                    aggs.append(pl.col("ifrs9_ecl_amount").sum().round(2).alias("ecl"))
+                by = out.group_by("ifrs9_stage").agg(aggs).sort("ifrs9_stage").rename({"ifrs9_stage": "stage"})
+                if "exposure" in by.columns and "ecl" in by.columns:
+                    by = by.with_columns(pl.when(pl.col("exposure") != 0).then((pl.col("ecl") / pl.col("exposure") * 100).round(2))
+                                         .otherwise(None).alias("coverage_pct"))
+                sink["staging"] = {"loans": out.height, "by_stage": by.to_dicts(),
+                                   **({"total_ecl": round(float(out["ifrs9_ecl_amount"].sum() or 0), 2)}
+                                      if "ifrs9_ecl_amount" in out.columns else {})}
+            return out
         elif operation_id == 'ifrs9_provision_matrix':
             from caatmaster.services.ifrs9_service import IFRS9Service
             return IFRS9Service().provision_matrix(
@@ -2786,7 +2821,7 @@ class DataProcessor:
 
     def audit_gap_analysis(self, df: pl.DataFrame, id_column: str, output_col: str = "is_missing_sequence",
                            missing_count_col: str = "gaps_after_this", metrics_sink: Dict[str, Any] = None,
-                           **kwargs) -> pl.DataFrame:
+                           new_range_after: Optional[int] = 1000, **kwargs) -> pl.DataFrame:
         """Gaps in a numbering sequence (invoices, cheques, journal entries).
 
         Numbers may carry a prefix ("INV-01033", "CHQ/2026/0007"): the
@@ -2795,7 +2830,10 @@ class DataProcessor:
         their original order; the row just before each gap is flagged with
         how many numbers are missing after it. The missing ranges are
         listed in the step's metrics. IDs with no trailing number can't be
-        sequenced and are left unflagged (and counted)."""
+        sequenced and are left unflagged (and counted). A jump of more than
+        new_range_after numbers (a separate range such as JV-90000 after
+        JV-03202) is listed as a new range, not as thousands of missing
+        numbers; 0 or None reports every jump as a gap."""
         s = df[id_column]
         work = df.select(pl.int_range(pl.len()).alias("_row"))
         if s.dtype.is_integer():
@@ -2814,6 +2852,10 @@ class DataProcessor:
                .with_columns(((pl.col("_next") - pl.col("_num") - 1).clip(lower_bound=0).fill_null(0)).alias("_gap")))
         # A duplicated number appears twice; only its last copy may carry the gap.
         seq = seq.with_columns(pl.when(pl.col("_next") == pl.col("_num")).then(0).otherwise(pl.col("_gap")).alias("_gap"))
+        limit = int(new_range_after) if new_range_after not in (None, "") else 0
+        breaks = seq.filter(pl.col("_gap") > limit) if limit > 0 else seq.head(0)
+        if limit > 0:
+            seq = seq.with_columns(pl.when(pl.col("_gap") > limit).then(0).otherwise(pl.col("_gap")).alias("_gap"))
         gaps = work.join(seq.select("_row", "_gap"), on="_row", how="left").sort("_row")["_gap"]
         if metrics_sink is not None:
             ranges = (seq.filter(pl.col("_gap") > 0)
@@ -2824,6 +2866,8 @@ class DataProcessor:
                            for r in ranges.head(200).to_dicts()],
                 "unsequenced_ids": int(work["_num"].null_count() - s.null_count()),
                 "series": int(seq["_prefix"].n_unique()) if seq.height else 0,
+                "new_ranges": [{"prefix": r["_prefix"], "after": r["_num"], "starts_at": r["_next"]}
+                               for r in breaks.head(50).to_dicts()],
             }
         return df.with_columns(
             (gaps.fill_null(0) > 0).alias(output_col),

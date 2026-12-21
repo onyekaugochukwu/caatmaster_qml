@@ -99,3 +99,23 @@ def test_retained_earnings_roll_forward():
 def test_library_with_no_runnable_rule_is_an_error():
     with pytest.raises(ValueError, match="no rule can run"):
         run("rules_period_end_je_risk", JE, mapping={"reference": "ref"})
+
+
+def test_rule_threshold_reads_project_parameter():
+    out = run("rules_period_end_je_risk", JE, mapping={"amount": "amt", "entry_type": "src"},
+              params={"threshold": "{{performance_materiality}}", "manual_label": "Manual"},
+              _pipeline_parameters={"performance_materiality": 65000})
+    assert out["rule_large_manual_entry"].to_list() == [False, False, False, False]
+    with pytest.raises(ValueError, match="isn't a project parameter"):
+        run("rules_period_end_je_risk", JE, mapping={"amount": "amt", "entry_type": "src"},
+            params={"threshold": "{{nope}}"})
+    with pytest.raises(ValueError, match="must be a number"):
+        run("rules_period_end_je_risk", JE, mapping={"amount": "amt", "entry_type": "src"}, params={"threshold": "lots"})
+
+
+def test_derived_dataset_keeps_its_checks():
+    from caatmaster.services.operation_forms import run as form_run
+    tb = pl.DataFrame({"code": ["1", "2"], "cy": [100.0, -90.0], "k": ["cash", "share_capital"]})
+    m = {}
+    form_run("ifrs_financial_statements", {"balance_column": "cy"}, tb.rename({"k": "ifrs_line_key"}), metrics=m)
+    assert any(c["name"].startswith("Statement of financial position balances") and not c["passed"] for c in m["checks"])

@@ -263,6 +263,21 @@ class Backend(VizMixin):
         return self._save_to(self.project_path)
 
     @Slot(str)
+    def exportWorkflow(self, path: str):
+        """The project's recipe without its data, for `caatmaster run`."""
+        from caatmaster.core.caat_format import save_workflow
+        if not self.project:
+            return
+        path = self._local(path)
+        if not path.lower().endswith(".caatflow"):
+            path += ".caatflow"
+        try:
+            save_workflow(self.project, path, author="CaatMaster app")
+            self.toast.emit(f"Workflow saved: {Path(path).name}. Run it with: caatmaster run {Path(path).name}", "success")
+        except Exception as e:
+            self.toast.emit(f"Workflow not saved: {e}", "error")
+
+    @Slot(str)
     def saveProjectAs(self, path: str):
         path = self._local(path)
         if not path.lower().endswith(".caat"):
@@ -352,6 +367,11 @@ class Backend(VizMixin):
         return [{"key": k, "label": b["label"], "default": b["default"],
                  "range": f"{b['range'][0]:g}–{b['range'][1]:g}%"} for k, b in BENCHMARKS.items()]
 
+    @Slot(result="QVariantMap")
+    def materialityInputs(self):
+        """The benchmark and percentages last saved, to reopen the dialog with."""
+        return dict((self.project.metadata.get("materiality_inputs") or {}) if self.project else {})
+
     @Slot(str, result="QVariant")
     def columnTotal(self, column: str):
         """Sum of a numeric column of the current dataset (for a benchmark)."""
@@ -383,6 +403,9 @@ class Backend(VizMixin):
         for k in ("materiality", "performance_materiality", "clearly_trivial"):
             self.project.parameters[k] = r[k]
         self.project.parameters["materiality_basis"] = r["basis"] + ("; " + "; ".join(r["notes"]) if r["notes"] else "")
+        self.project.metadata["materiality_inputs"] = {"benchmark": benchmark, "amount": str(amount or ""), "pct": str(pct or ""),
+                                                       "perf_pct": str(perf_pct or ""), "trivial_pct": str(trivial_pct or ""),
+                                                       "rounding": str(rounding or "")}
         for ds in self.project.list_datasets():
             if ds.transformation_pipeline:
                 ds.transformation_pipeline.set_parameters(self.project.parameters)
@@ -1105,14 +1128,18 @@ class Backend(VizMixin):
 
     @Property("QVariantList", notify=datasetChanged)
     def testRuns(self):
-        """Every step with an analysis report, across the project's datasets."""
+        """Every test step across the project's datasets: those with an
+        analysis report, every audit or financial step, and any step that ran
+        whole-dataset checks."""
         from . import reports
         out = []
         if not self.project:
             return out
         for d in self.project.list_datasets():
             for i, s in enumerate(d.transformation_pipeline.steps if d.transformation_pipeline else []):
-                if reports.has_report(s.operation_id):
+                cat = self._registry.get(s.operation_id, {}).get("category")
+                if (reports.has_report(s.operation_id) or cat in ("audit", "financial")
+                        or (getattr(s, "metrics", None) or {}).get("checks")):
                     out.append({"dataset": d.name, "datasetId": d.id, "n": i + 1,
                                 "title": self._registry.get(s.operation_id, {}).get("display_name", s.operation_id),
                                 "detail": self.describe_step(s.operation_id, s.params),

@@ -10,7 +10,8 @@ C.ScrollView {
     clip: true
     C.ScrollBar.vertical: ThinScrollBar {}
     readonly property string tone: !report || !report.verdict ? "accent"
-        : /close|acceptable|no |none|pass/i.test(report.verdict) && !/marginal|non|investigate/i.test(report.verdict) ? "success"
+        : /^all checks met/i.test(report.verdict) ? "success"
+        : /close|acceptable|no |none|pass/i.test(report.verdict) && !/marginal|non|investigate|not met/i.test(report.verdict) ? "success"
         : /marginal/i.test(report.verdict) ? "warning" : "danger"
     ColumnLayout {
         width: root.availableWidth; spacing: 16

@@ -41,6 +41,7 @@ Window {
         else if (key === "import") importer.start()
         else if (key === "save") save()
         else if (key === "saveAs") saveDialog.open()
+        else if (key === "exportWorkflow") workflowDialog.open()
         else if (key === "open") confirmDiscard(function() { openDialog.open() })
         else if (key === "new") confirmDiscard(function() { newProject.open() })
         else if (key === "close") confirmDiscard(function() { backend.closeProject(); go("home") })
@@ -93,6 +94,7 @@ Window {
             { key: "open", label: "Open project…", icon: "folder-open", hint: "Ctrl O" },
             { key: "save", label: "Save", icon: "save", hint: "Ctrl S", disabled: !backend.hasProject },
             { key: "saveAs", label: "Save as…", icon: "save", hint: "Ctrl Shift S", disabled: !backend.hasProject },
+            { key: "exportWorkflow", label: "Export workflow for automated runs…", icon: "download", disabled: !backend.hasProject },
             { separator: true },
             { key: "import", label: "Import data…", icon: "upload", hint: "Ctrl I" },
             { separator: true },
@@ -212,6 +214,15 @@ Window {
         defaultSuffix: "caat"
         nameFilters: ["CaatMaster projects (*.caat)"]
         onAccepted: { backend.saveProjectAs(String(selectedFile)); if (after && !backend.dirty) after(); after = null }
+    }
+
+    FileDialog {
+        id: workflowDialog
+        title: "Export workflow (.caatflow)"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "caatflow"
+        nameFilters: ["CaatMaster workflows (*.caatflow)"]
+        onAccepted: backend.exportWorkflow(String(selectedFile))
     }
 
     SignInScreen { anchors.fill: parent; z: 90; visible: backend.signInRequired && !screenshotMode }

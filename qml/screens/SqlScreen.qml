@@ -118,8 +118,9 @@ Item {
                     required property var modelData
                     Layout.fillWidth: true; implicitHeight: 32; radius: theme.t.radiusMd; color: pma.containsMouse ? theme.t.hover : theme.t.surface; border.color: theme.t.border
                     Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "{{" + modelData.k + "}}"; color: theme.t.param
-                           font.family: theme.t.fontMono; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width - 120 }
-                    Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                           font.family: theme.t.fontMono; font.pixelSize: 11; elide: Text.ElideRight; width: parent.width - pv.width - 30 }
+                    Text { id: pv; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                           width: Math.min(implicitWidth, parent.width * 0.45); elide: Text.ElideRight
                            text: modelData.v; color: theme.t.text; font.family: theme.t.fontUi; font.pixelSize: 12; font.weight: Font.DemiBold; font.features: { "tnum": 1 } }
                     MouseArea { id: pma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                         onClicked: { var k = modelData.k

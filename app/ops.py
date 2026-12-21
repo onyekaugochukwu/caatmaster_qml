@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import polars as pl
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -97,14 +97,14 @@ class OpsMixin(QObject):
     def _coerce(self, op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
         return forms.coerce(op_id, values)
 
-    def _run(self, op_id: str, params: Dict[str, Any], frame: pl.DataFrame):
+    def _run(self, op_id: str, params: Dict[str, Any], frame: pl.DataFrame, metrics: Optional[Dict[str, Any]] = None):
         """Returns (dataframe, [(name, df), ...] extra datasets)."""
         def other(name):
             d = self._dataset_by_name(name)
             return d.get_current_dataframe() if d else None
         p = self.pipeline
         return forms.run(op_id, params, frame, dataset_frame=other,
-                         parameters=p.parameters if p else {}, ai_manager=getattr(p, "ai_manager", None))
+                         parameters=p.parameters if p else {}, ai_manager=getattr(p, "ai_manager", None), metrics=metrics)
 
     @Slot(str, "QVariantMap")
     def previewOperation(self, op_id: str, values):
@@ -120,7 +120,8 @@ class OpsMixin(QObject):
             elif sampled:
                 frame = frame.head(20_000)
             t0 = time.perf_counter()
-            out, extra = self._run(op_id, params, frame)
+            run_metrics: Dict[str, Any] = {}
+            out, extra = self._run(op_id, params, frame, run_metrics)
             ms = (time.perf_counter() - t0) * 1000
             if out is None and extra:
                 names = [str(n) for n, _ in extra]
@@ -133,7 +134,7 @@ class OpsMixin(QObject):
             self._op_report = None
             from . import reports
             if reports.has_report(op_id) and not extra:
-                metrics = {}
+                metrics = run_metrics          # the checks and figures the step computed
                 try:
                     self._op_report = reports.build(op_id, out, params, metrics)
                 except Exception as e:
@@ -180,7 +181,8 @@ class OpsMixin(QObject):
         try:
             params = self._coerce(op_id, dict(values))
             if op_id in MULTI_DATASET_OPS or as_new_dataset:
-                out, extra = self._run(op_id, params, self._frame)
+                metrics: Dict[str, Any] = {}
+                out, extra = self._run(op_id, params, self._frame, metrics)
                 src = [self.dataset.id]
                 refs = {}
                 for nm in ([params["right_dataset"]] if params.get("right_dataset") else []) + list(params.get("source_datasets") or []):
@@ -199,6 +201,9 @@ class OpsMixin(QObject):
                     if refs:
                         recipe["__datasets__"] = refs
                     ds = self.add_derived_dataset(name, out, src, op_id, recipe)
+                    from caatmaster.core.data_processor import plain_metrics
+                    ds.metadata["source_metrics"] = plain_metrics(metrics)
+                    self.datasetChanged.emit()
                     self.toast.emit(f"{label}: created {ds.name} · {out.height:,} rows", "success")
             else:
                 self.add_step(op_id, params)

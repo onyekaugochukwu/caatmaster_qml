@@ -115,10 +115,10 @@ def evaluate_mus(df: pl.DataFrame, book_column: str, audited_column: str, popula
     uml_under = u["upper_limit_before_top_stratum"] + top_under
 
     out = df.with_columns(
-        misstatement.alias("mus_misstatement"),
+        misstatement.round(2).alias("mus_misstatement"),
         top.alias("mus_top_stratum"),
-        tainting.alias("mus_tainting"),
-        projected.alias("mus_projected_misstatement"),
+        tainting.round(4).alias("mus_tainting"),
+        projected.round(2).alias("mus_projected_misstatement"),
         (misstatement != 0).alias("mus_misstatement_flag"),
     )
     if metrics_sink is not None:

@@ -452,7 +452,9 @@ def _run(workflow, inputs, params, out: Path, input_dir, ai_allowed, use_env, ma
     limits = rules.get("max_findings") or {"*": 0}
     over_any = False
     for f in found:
-        name = f.get("label") or f["column"]
+        # The column is the finding's stable name (limits, file names); the
+        # label is what it means, for people reading run.json.
+        name = f["column"] if not f["column"].startswith("__") else (f.get("label") or f["column"])
         limit = None
         for key in (f["column"], name, f"{f['dataset']}:{f['column']}"):
             if key in limits:
@@ -461,7 +463,8 @@ def _run(workflow, inputs, params, out: Path, input_dir, ai_allowed, use_env, ma
             limit = limits.get("*")
         over = limit is not None and f["count"] > int(limit)
         over_any = over_any or over
-        manifest["findings"].append({"dataset": f["dataset"], "finding": name, "column": f["column"],
+        manifest["findings"].append({"dataset": f["dataset"], "finding": name, "label": f.get("label") or name,
+                                     "column": f["column"],
                                      "count": f["count"], "total": f["total"], "limit": limit, "over_limit": over,
                                      "detail": f.get("detail", "")})
     say(f"Findings: {len(found)} ({sum(1 for x in manifest['findings'] if x['over_limit'])} over limit)")
@@ -529,7 +532,7 @@ def _run(workflow, inputs, params, out: Path, input_dir, ai_allowed, use_env, ma
                 rows = df.filter(pl.col(f["column"])) if f["column"] in df.columns else None
             if rows is None:
                 continue
-            p = ex_dir / f"{_slug(d.name)}__{_slug(f.get('label') or f['column'])}.csv"
+            p = ex_dir / f"{_slug(d.name)}__{_slug(f['column'] if not f['column'].startswith('__') else (f.get('label') or f['column']))}.csv"
             rows.write_csv(p)
             written["extracts"].append(f"findings/{p.name}")
     if isinstance(outputs.get("datasets"), list):

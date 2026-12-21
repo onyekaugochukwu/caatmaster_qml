@@ -136,7 +136,16 @@ def build_html(project, title: str = "", author: str = "", include: Optional[Lis
                               for i, s in enumerate(steps)]))
     if "tests" in include:
         reps = test_reports(p)
-        out.append("<h2>Test results</h2>" + ("" if reps else "<p class='muted'>No tests have been run.</p>"))
+        checks = [(d.name, c) for d in p.list_datasets() for c in report_data.step_checks(d)]
+        out.append("<h2>Test results</h2>" + ("" if reps or checks else "<p class='muted'>No tests have been run.</p>"))
+        if checks:
+            failed = sum(1 for _, c in checks if not c["passed"])
+            out.append(f"<h3>Checks <span class='muted'>· {len(checks)} run, {failed} not met</span></h3>"
+                       "<p class='muted'>Each whole-dataset conclusion a test reached: the trial balance balances, "
+                       "the sample supports the balance, the statements agree, and so on.</p>")
+            out.append(table(["Dataset", "Step", "Test", "Check", "Result", "Detail"],
+                             [[dn, c["step"] or "made it", c["operation"], c["name"], "met" if c["passed"] else "NOT met",
+                               c["detail"]] for dn, c in checks]))
         for i, r in enumerate(reps):
             out.append(f"<h3>{e(r['title'])} <span class='muted'>· {e(r['dataset'])}, step {r['step']}</span></h3>")
             if r.get("verdict"):
@@ -231,6 +240,11 @@ def write_workbook(project, path: str) -> str:
     sheets["Findings"] = (pl.DataFrame([{"dataset": x["dataset"], "finding": x.get("label") or x["column"],
                                          "count": x["count"], "total": x["total"], "detail": x.get("detail", "")} for x in fs])
                           if fs else pl.DataFrame({"dataset": []}))
+    checks = [{"dataset": d.name, "step": c["step"], "test": c["operation"], "check": c["name"],
+               "result": "met" if c["passed"] else "NOT met", "detail": c["detail"]}
+              for d in project.list_datasets() for c in report_data.step_checks(d)]
+    if checks:
+        sheets["Checks"] = pl.DataFrame(checks)
     if getattr(project, "findings_register", None):
         from caatmaster.core import findings_register as fr
         sheets["Findings register"] = pl.DataFrame(fr.rows(project))

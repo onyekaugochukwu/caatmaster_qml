@@ -167,6 +167,8 @@ def test_contra_accounts_do_not_flag_but_wrong_side_lines_do():
     ("Bank loan", "borrowings_nc"),
     ("Revenue reserve", "retained_earnings"),
     ("Cost of sales", "cost_of_sales"),
+    ("Factory overheads", "cost_of_sales"),
+    ("Sales returns and discounts", "revenue"),
 ])
 def test_specific_wording_wins(name, item):
     assert fs.suggest(name)["line_item"] == item
@@ -180,3 +182,7 @@ def test_consolidation_guards_its_columns():
     many = pl.DataFrame({"e": [str(i) for i in range(150)], "a": ["1"] * 150, "b": [0.0] * 150})
     with pytest.raises(ValueError, match="100 entities"):
         run("ifrs_consolidate", many, entity_column="e", account_column="a", balance_column="b")
+
+
+def test_contra_revenue_is_not_marked_down_for_its_debit():
+    assert fs.suggest("Sales returns and discounts", 212.0)["confidence"] == "high"

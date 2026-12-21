@@ -30,9 +30,76 @@ def _fmt(v: Any) -> str:
     return str(v)
 
 
+GENERAL_REPORT_CATEGORIES = ("audit", "financial")
+
+
 def has_report(op_id: str) -> bool:
     from caatmaster.core.report_builders import AUDIT_REPORT_BUILDERS, ML_REPORT_BUILDERS_WITH_METRICS
-    return op_id in AUDIT_REPORT_BUILDERS or op_id in ML_REPORT_BUILDERS_WITH_METRICS
+    from caatmaster.core.operation_registry import OPERATION_REGISTRY
+    return (op_id in AUDIT_REPORT_BUILDERS or op_id in ML_REPORT_BUILDERS_WITH_METRICS
+            or OPERATION_REGISTRY.get(op_id, {}).get("category") in GENERAL_REPORT_CATEGORIES
+            or op_id.startswith("sample_evaluation_"))
+
+
+def _metric_title(k: str) -> str:
+    return k.replace("_", " ").capitalize()
+
+
+def general_report(op_id: str, result: pl.DataFrame, params: dict, metrics: Optional[dict],
+                   max_rows: int = 50) -> Dict[str, Any]:
+    """A report for any audit or financial step: its checks, the figures it
+    computed (sample limits, matrix totals, scoping coverage ...) and the
+    rows it flagged."""
+    from caatmaster.core.operation_registry import OPERATION_REGISTRY
+    op = OPERATION_REGISTRY.get(op_id, {})
+    metrics = metrics or {}
+    out = {"title": op.get("display_name", op_id), "summary": [], "notes": [], "tables": [], "chart": None, "verdict": ""}
+    checks = metrics.get("checks") or []
+    if checks:
+        bad = [c for c in checks if not c.get("passed")]
+        out["verdict"] = "All checks met" if not bad else f"{len(bad)} of {len(checks)} checks not met"
+        out["tables"].append({"name": "Checks", "columns": ["Check", "Result", "Detail"],
+                              "rows": [[c.get("name", ""), "met" if c.get("passed") else "NOT met", c.get("detail", "")]
+                                       for c in checks], "total": len(checks)})
+    for k, v in metrics.items():
+        if k == "checks":
+            continue
+        if isinstance(v, dict):
+            flat = {kk: vv for kk, vv in v.items() if not isinstance(vv, (dict, list))}
+            nested = {kk: vv for kk, vv in v.items() if isinstance(vv, dict)}
+            for kk, vv in flat.items():
+                out["summary"].append({"k": _metric_title(kk), "v": _fmt(vv)})
+            for kk, vv in nested.items():
+                if all(not isinstance(x, (dict, list)) for x in vv.values()):
+                    out["tables"].append({"name": _metric_title(kk), "columns": ["Measure", "Value"],
+                                          "rows": [[_metric_title(a), _fmt(b)] for a, b in vv.items()], "total": len(vv)})
+                elif all(isinstance(x, dict) for x in vv.values()):
+                    cols = sorted({c for x in vv.values() for c in x})
+                    out["tables"].append({"name": _metric_title(kk), "columns": [""] + [_metric_title(c) for c in cols],
+                                          "rows": [[a] + [_fmt(x.get(c)) for c in cols] for a, x in vv.items()], "total": len(vv)})
+            for kk, vv in v.items():
+                if isinstance(vv, list) and vv and all(isinstance(x, dict) for x in vv):
+                    cols = list(dict.fromkeys(c for x in vv for c in x))
+                    out["tables"].append({"name": _metric_title(kk), "columns": [_metric_title(c) for c in cols],
+                                          "rows": [[_fmt(x.get(c)) for c in cols] for x in vv[:max_rows]], "total": len(vv)})
+                elif isinstance(vv, list) and vv:
+                    out["notes"].append(f"{_metric_title(kk)}: " + ", ".join(str(x) for x in vv[:20]))
+        elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+            cols = list(dict.fromkeys(c for x in v for c in x))
+            out["tables"].append({"name": _metric_title(k), "columns": [_metric_title(c) for c in cols],
+                                  "rows": [[_fmt(x.get(c)) for c in cols] for x in v[:max_rows]], "total": len(v)})
+        elif not isinstance(v, (dict, list)):
+            out["summary"].append({"k": _metric_title(k), "v": _fmt(v)})
+    declared = op.get("creates_columns")
+    made = [c for c in (declared if isinstance(declared, list) else []) if c in result.columns]
+    for c in made:
+        if result.schema[c] == pl.Boolean:
+            n = int(result[c].sum() or 0)
+            out["summary"].append({"k": finding_label(c) or _metric_title(c), "v": f"{n:,} of {result.height:,} rows"})
+    out["summary"].insert(0, {"k": "Rows", "v": f"{result.height:,}"})
+    if not checks and not metrics:
+        out["notes"].append("This step adds columns to each row; the flagged rows are in Findings.")
+    return out
 
 
 def build(op_id: str, result: pl.DataFrame, params: dict, metrics: Optional[dict] = None,
@@ -42,6 +109,8 @@ def build(op_id: str, result: pl.DataFrame, params: dict, metrics: Optional[dict
         rep = AUDIT_REPORT_BUILDERS[op_id](result, params)
     elif op_id in ML_REPORT_BUILDERS_WITH_METRICS:
         rep = ML_REPORT_BUILDERS_WITH_METRICS[op_id](result, params, metrics or {})
+    elif has_report(op_id):
+        return general_report(op_id, result, params, metrics, max_rows)
     else:
         return None
     out = {"title": rep.title, "summary": [{"k": k, "v": v} for k, v in rep.summary], "notes": list(rep.notes),
@@ -63,10 +132,15 @@ def build(op_id: str, result: pl.DataFrame, params: dict, metrics: Optional[dict
     return out
 
 
+# Boolean columns that are findings although their names don't say "flag".
+FINDING_COLUMNS = {"ap_exceeds_threshold", "rp_match", "going_concern_indicator"}
+
+
 def is_flag_column(name: str, dtype) -> bool:
     lc = name.lower()
     return dtype == pl.Boolean and ("flag" in lc or lc.startswith("is_") or lc.endswith("_found")
-                                    or "suspicious" in lc or "conflict" in lc)
+                                    or "suspicious" in lc or "conflict" in lc or lc.startswith("rule_")
+                                    or lc in FINDING_COLUMNS)
 
 
 IMPORT_REJECTS = "__import_rejects__"
@@ -80,6 +154,11 @@ def step_checks(dataset) -> List[Dict[str, Any]]:
     zero, sample conclusion, ...), each {step, operation, name, passed, detail}."""
     from caatmaster.core.operation_registry import OPERATION_REGISTRY
     out = []
+    made_by = (getattr(dataset, "metadata", None) or {}).get("source_metrics") or {}
+    for c in made_by.get("checks", []) or []:
+        op = getattr(dataset, "source_operation", None) or ""
+        out.append({"step": 0, "operation": OPERATION_REGISTRY.get(op, {}).get("display_name", op) + " (made this dataset)",
+                    "name": c.get("name", ""), "passed": bool(c.get("passed")), "detail": c.get("detail", "")})
     pipe = getattr(dataset, "transformation_pipeline", None)
     for i, st in enumerate(pipe.steps if pipe else []):
         if not getattr(st, "enabled", True):
@@ -198,6 +277,58 @@ def drop_inherited(found: List[Dict[str, Any]], project) -> List[Dict[str, Any]]
     return out
 
 
+# What each flag means, in the auditor's words. Columns not listed read as
+# their name; rule-library flags read as the rule's name.
+FINDING_LABELS = {
+    "ap_exceeds_threshold": "Differences from expectation above threshold",
+    "rp_match": "Transactions with related parties",
+    "going_concern_indicator": "Going concern indicator (Altman Z distress zone)",
+    "se_flag": "Subsequent events to review",
+    "conf_attention_flag": "Confirmations needing follow-up",
+    "mus_misstatement_flag": "Misstatements found in the MUS sample",
+    "attribute_deviation_flag": "Control deviations in the sample",
+    "sox_attention_flag": "Control deficiencies needing attention",
+    "sod_conflict_found": "Segregation of duties conflicts (unmitigated)",
+    "access_review_flag": "Activity by terminated or inactive users",
+    "ifrs16_booked_flag": "Lease liabilities that differ from the recalculation",
+    "ifrs16_ibr_flag": "Lease discount rates outside the benchmark",
+    "ifrs9_ecl_variance_flag": "Expected credit loss differs from management's",
+    "ifrs_mapping_issue_flag": "Accounts to map or reclassify (IFRS)",
+    "disclosure_flag": "Disclosed figures that differ from the statements",
+    "tb_account_issue_flag": "Trial balance accounts with missing or repeated codes",
+    "is_missing_sequence": "Gaps in the document number sequence",
+    "is_duplicate": "Possible duplicates",
+    "is_outlier": "Outliers",
+    "is_round_number": "Unusually round amounts",
+    "ias2_writedown_flag": "Inventory above net realisable value",
+    "ias21_fx_rate_flag": "Exchange rates outside the benchmark",
+    "ias37_trend_break_flag": "Provisions with a large year-on-year change",
+    "ias37_unexplained_decrease_flag": "Provision decreases with no settlement",
+    "ias12_recoverability_flag": "Deferred tax assets needing more profit than forecast",
+    "ias36_flag": "Impairment tests needing growth above the benchmark",
+    "ifrs15_premature_recognition_flag": "Revenue recognised before delivery",
+    "ifrs15_cusum_flag": "Contracts with a sustained margin shift",
+    "ifrs9_sicr_flag": "Loans with a significant increase in credit risk",
+}
+
+
+def finding_label(column: str) -> Optional[str]:
+    if column in FINDING_LABELS:
+        return FINDING_LABELS[column]
+    if column.startswith("rule_"):
+        try:
+            from caatmaster.core.compliance_rule_library import RULE_LIBRARIES
+            for lib in RULE_LIBRARIES.values():
+                for r in lib["rules"]:
+                    if f"rule_{r['id']}" == column:
+                        return r["name"]
+        except Exception:
+            return None
+    if column.endswith("_is_suspicious"):
+        return f"Benford's law: {column[:-len('_is_suspicious')].replace('_', ' ')} digits off the expected pattern"
+    return None
+
+
 def findings(datasets: Iterable[Tuple[str, str, pl.DataFrame, list]]) -> List[Dict[str, Any]]:
     """datasets: (id, name, current frame, pipeline steps). Every flag column
     with flagged rows, largest first, with the step that created it."""
@@ -211,7 +342,11 @@ def findings(datasets: Iterable[Tuple[str, str, pl.DataFrame, list]]) -> List[Di
                 continue
             step = next((i + 1 for i, s in enumerate(steps) if c in (getattr(s, "created_columns", None) or [])), 0)
             op = steps[step - 1].operation_id if step else ""
-            out.append({"dataset": name, "datasetId": ds_id, "column": c, "count": n, "total": df.height,
-                        "share": n / max(df.height, 1), "step": step, "op": op, "hasReport": bool(op) and has_report(op)})
+            row = {"dataset": name, "datasetId": ds_id, "column": c, "count": n, "total": df.height,
+                   "share": n / max(df.height, 1), "step": step, "op": op, "hasReport": bool(op) and has_report(op)}
+            lbl = finding_label(c)
+            if lbl:
+                row["label"] = lbl
+            out.append(row)
     out.sort(key=lambda f: -f["count"])
     return out

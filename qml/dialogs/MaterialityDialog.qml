@@ -19,7 +19,16 @@ Modal {
         result = backend.materialityPreview(bm.key || "", amount.text, pct.text, perf.text, trivial.text, rounding.text)
         error = result.error || ""
     }
-    onOpened: { error = ""; refresh() }
+    onOpened: {
+        error = ""
+        var m = backend.materialityInputs()
+        if (m.benchmark) {
+            for (var i = 0; i < benchmarks.length; i++) if (benchmarks[i].key === m.benchmark) bench.currentIndex = i
+            amount.text = m.amount || ""; pct.text = m.pct || String(bm.default || ""); perf.text = m.perf_pct || "75"
+            trivial.text = m.trivial_pct || "5"; rounding.text = m.rounding || ""
+        }
+        refresh()
+    }
     footer: [
         Btn { text: "Cancel"; onClicked: root.close() },
         Btn { text: "Save to project"; kind: "primary"; iconName: "check"; enabled: amount.text.trim() !== "" && root.error === ""
@@ -60,7 +69,7 @@ Modal {
                         Text { text: modelData[0]; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13 }
                         Text { text: "{{" + modelData[1] + "}}"; color: theme.t.param; font.family: theme.t.fontMono; font.pixelSize: 11 }
                         Item { Layout.fillWidth: true }
-                        Text { text: Number(root.result[modelData[1]] || 0).toLocaleString(Qt.locale(), "f", 2); color: theme.t.text
+                        Text { text: Number(root.result[modelData[1]] || 0).toLocaleString(Qt.locale("en_US"), "f", 2); color: theme.t.text
                                font.family: theme.t.fontUi; font.pixelSize: 14; font.weight: Font.DemiBold; font.features: { "tnum": 1 } } } }
                 Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: root.result.basis || ""; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 11 }
                 Repeater { model: root.result.notes || []

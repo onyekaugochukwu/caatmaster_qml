@@ -7,7 +7,7 @@ import "../components"
 // Engagement report: pick sections, preview the outline, export HTML/PDF or an Excel workbook.
 Item {
     id: root
-    property var include: ["overview", "datasets", "trail", "tests", "findings", "charts"]
+    property var include: ["overview", "datasets", "trail", "tests", "findings", "register", "charts"]
     function toggle(k) { var a = include.slice(); var i = a.indexOf(k); if (i >= 0) a.splice(i, 1); else a.push(k); include = a }
     FileDialog { id: exportDlg; fileMode: FileDialog.SaveFile; defaultSuffix: "pdf"
                  nameFilters: ["PDF document (*.pdf)", "Web page (*.html)"]
@@ -83,7 +83,8 @@ Item {
                         Text { required property var modelData; text: "•  " + modelData.title + "  ·  " + modelData.dataset + ", step " + modelData.n; color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13 } } }
                 Sec { key: "findings"; heading: "Findings · " + backend.findings.length
                     Repeater { model: backend.findings
-                        Text { required property var modelData; text: "•  " + modelData.column.replace(/_/g, " ") + ": " + modelData.count.toLocaleString(Qt.locale("en_US"), "f", 0) + " rows in " + modelData.dataset
+                        Text { required property var modelData; text: "•  " + (modelData.label || modelData.column.replace(/_/g, " ")) + ": " + modelData.count.toLocaleString(Qt.locale("en_US"), "f", 0) + " in " + modelData.dataset
+                               + (modelData.status && modelData.status !== "New" ? "  ·  " + modelData.status + (modelData.owner ? ", " + modelData.owner : "") : "")
                                color: theme.t.text2; font.family: theme.t.fontUi; font.pixelSize: 13 } } }
                 Sec { key: "charts"; heading: "Charts · " + backend.pinnedCharts.length
                     Text { visible: backend.pinnedCharts.length === 0; text: "Add charts from the Charts screen."; color: theme.t.text3; font.family: theme.t.fontUi; font.pixelSize: 13 }

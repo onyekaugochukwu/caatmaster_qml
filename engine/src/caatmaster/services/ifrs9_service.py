@@ -225,10 +225,14 @@ class IFRS9Service:
             (pl.col(amount_col).cast(pl.Float64) * pl.col("ifrs9_loss_rate_pct") / 100.0).alias("ifrs9_ecl_amount"))
         total = float(out["ifrs9_ecl_amount"].sum() or 0.0)
         if metrics_sink is not None:
+            order = {str(b.get("label")): i for i, b in enumerate(buckets)}
             by = (out.group_by("ifrs9_bucket", maintain_order=True)
                   .agg(pl.col(amount_col).cast(pl.Float64).sum().alias("gross"),
                        pl.col("ifrs9_loss_rate_pct").first().alias("rate_pct"),
-                       pl.col("ifrs9_ecl_amount").sum().alias("ecl")))
+                       pl.col("ifrs9_ecl_amount").sum().alias("ecl"))
+                  .rename({"ifrs9_bucket": "bucket"})
+                  .with_columns(pl.col("bucket").replace_strict(order, default=len(order), return_dtype=pl.Int64).alias("_o"))
+                  .sort("_o").drop("_o"))
             metrics_sink["provision_matrix"] = {"total_ecl": total, "buckets": by.to_dicts(),
                                                 "forward_looking_adjustment_pct": forward_looking_adjustment_pct}
             if booked_allowance is not None:

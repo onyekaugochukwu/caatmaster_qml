@@ -193,3 +193,23 @@ def test_gaps_in_plain_numbers_unsorted():
     df = pl.DataFrame({"n": [7, 1, 2, 5]})
     out = op("audit_gap_analysis", {"id_column": "n"}, df)
     assert dict(zip(out["n"], out["gaps_after_this"])) == {7: 0, 1: 0, 2: 2, 5: 1}
+
+
+def test_identifier_columns_stay_text(tmp_path):
+    from caatmaster.core.safe_import import read_delimited
+    f = tmp_path / "tb.csv"
+    f.write_text("Account_Code,Account_Name,CY_Balance,Items_Tested\n1000,Land,1850000,25\n2000,Payables,-968000,2\n")
+    res = read_delimited(str(f))
+    df = res.frame if hasattr(res, "frame") else res[0]
+    assert df.schema["Account_Code"] == pl.Utf8 and df["Account_Code"].to_list() == ["1000", "2000"]
+    assert df.schema["CY_Balance"].is_numeric() and df.schema["Items_Tested"].is_numeric()
+
+
+def test_gap_analysis_treats_a_far_jump_as_a_new_range():
+    df = pl.DataFrame({"id": ["JV-00001", "JV-00002", "JV-00004", "JV-90000", "JV-90001"]})
+    sink = {}
+    out = DataProcessor().apply_operation(df, "audit_gap_analysis", {"id_column": "id", "_metrics_sink": sink})
+    assert out["gaps_after_this"].to_list() == [0, 1, 0, 0, 0]
+    assert sink["gaps"]["missing_numbers"] == 1 and sink["gaps"]["new_ranges"][0]["starts_at"] == 90000
+    out = DataProcessor().apply_operation(df, "audit_gap_analysis", {"id_column": "id", "new_range_after": 0})
+    assert out["gaps_after_this"].to_list() == [0, 1, 89995, 0, 0]

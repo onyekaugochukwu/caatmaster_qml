@@ -109,8 +109,14 @@ def sync(project, findings: List[Dict[str, Any]], run_label: str = "", when: Opt
             e["first_seen"] = when
             summary["new"].append(k)
         else:
-            if e.get("status") in ("Resolved",):
+            # A resolved finding is reopened when it is raised again: after
+            # it had cleared, or with a different number of rows than when
+            # it was resolved. Resolving it while the same data is still
+            # loaded doesn't reopen it on the next save.
+            changed = (not e.get("raised")) or (e.get("resolved_count") is not None and f.get("count") != e.get("resolved_count"))
+            if e.get("status") == "Resolved" and changed:
                 e["status"] = "Open"
+                e.pop("resolved_count", None)
                 e["notes"] = (e.get("notes") or "") + f"{' ' if e.get('notes') else ''}[Reopened {when[:10]}: raised again]"
                 summary["reopened"].append(k)
             else:
@@ -152,6 +158,8 @@ def update(project, key: str, field: str, value: Any, finding: Optional[Dict[str
         when = dt.datetime.now().isoformat(timespec="seconds")
         e.update(first_seen=when, last_seen=when, last_count=finding.get("count"),
                  history=[{"at": when, "count": finding.get("count"), "run": "app"}])
+    if field == "status" and value == "Resolved":
+        e["resolved_count"] = e.get("last_count") if not finding else finding.get("count", e.get("last_count"))
     e[field] = value
     return e
 

@@ -126,7 +126,9 @@ _R: List[Tuple[str, str, int, str]] = [
     (r"income tax payable|current tax liabilit|corporation tax payable|company income tax payable|\bcit payable", "current_tax_liabilities", 3, "current tax payable"),
     (r"vat payable|vat output|paye|pension payable|withholding tax payable|wht payable|sales tax payable", "trade_payables", 3, "tax and payroll payables sit in other payables"),
     (r"revenue|\bsales\b|turnover|service income|fee income|contract income", "revenue", 2, "revenue wording"),
-    (r"sales return|discount allowed|rebates?", "revenue", 2, "deduction from revenue"),
+    (r"sales return|discount allowed|rebates?|returns and discounts", "revenue", 3, "deduction from revenue (nets against revenue)"),
+    (r"factory|production overhead|manufacturing|plant overhead|production cost|conversion cost|freight inwards", "cost_of_sales", 2,
+     "production cost wording"),
     (r"cost of (sales|goods sold|revenue)|\bcogs\b|direct (labour|labor|material|cost)|purchases|freight in|carriage inwards", "cost_of_sales", 3, "cost of sales wording"),
     (r"other income|gain on disposal|sundry income|rental income|miscellaneous income|grant income", "other_income", 2, "other income"),
     (r"interest income|investment income|dividend (income|received)|finance income", "finance_income", 3, "finance income"),
@@ -538,6 +540,6 @@ def agree_disclosures(df: pl.DataFrame, disclosed: List[Dict[str, Any]], toleran
             {"name": "Disclosed figures agree to the statements", "passed": n_bad == 0,
              "detail": f"{n_bad} line(s) differ by more than {tolerance:,.2f}"},
             {"name": "Every disclosed line found in the statements", "passed": not missing,
-             "detail": ("not found: " + ", ".join(missing[:10])) if missing else f"{len(want)} figure(s) agreed"},
+             "detail": ("not found: " + ", ".join(missing[:10])) if missing else f"all {len(want)} disclosed figure(s) found"},
         ]
     return out

@@ -420,6 +420,14 @@ def run_library_step(df, library_id: str, mapping: Dict[str, str], params: Optio
     bad = [f"{k} -> {v}" for k, v in mapping.items() if v not in df.columns]
     if bad:
         raise ValueError(f"{lib['display_name']}: mapped columns aren't in the data: " + "; ".join(bad))
+    params = dict(params or {})
+    for k, spec in get_field_specs(library_id)["params"].items():
+        v = params.get(k)
+        if spec.get("type") == "number" and v not in (None, ""):
+            try:
+                params[k] = float(str(v).replace(",", ""))
+            except ValueError:
+                raise ValueError(f"{lib['display_name']}: {spec.get('label', k)} must be a number, got {v!r}")
     results = apply_library(df, library_id, mapping, params)
     cols, checks, summary = [], [], []
     for r in results:

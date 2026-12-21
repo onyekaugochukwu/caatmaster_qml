@@ -294,6 +294,11 @@ def load_caat(file_path: str) -> Project:
         ui = _read_json(zf, "ui_state.json")
         if isinstance(ui, dict):
             project.last_active_dataset_id = ui.get("last_active_dataset_id")
+    # Steps that read {{parameters}} (materiality, dates...) need them on
+    # every pipeline as soon as the project is loaded, whoever loads it.
+    for d in project.list_datasets():
+        if d.transformation_pipeline:
+            d.transformation_pipeline.set_parameters(project.parameters)
     return project
 
 

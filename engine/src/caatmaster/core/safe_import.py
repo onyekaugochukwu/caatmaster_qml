@@ -425,6 +425,13 @@ def looks_date_full(t: pl.Series) -> pl.Series:
     return best
 
 
+# Whole-number columns named like these are identifiers (account 1000,
+# voucher 4471), kept as text so they aren't summed or shown as "1,000".
+_IDENTIFIER_NAME = re.compile(r"(?i)(^|[\s_\-.])(code|id|no|nr|num|number|ref|reference|account|acct|a/c|gl|tin|vat_?no|"
+                              r"invoice|inv|voucher|document|doc|cheque|serial|sku|customer|vendor|supplier|"
+                              r"employee|emp|cost_?centre|cost_?center|entity|company)s?($|[\s_\-.])")
+
+
 def infer_column(s: pl.Series, lines: Optional[pl.Series] = None) -> Tuple[pl.Series, str, Optional[str]]:
     """Infer one text column's type without losing any value.
     Returns (converted series, type name, note)."""
@@ -446,6 +453,8 @@ def infer_column(s: pl.Series, lines: Optional[pl.Series] = None) -> Tuple[pl.Se
     if smp.str.contains(r"^[+-]?\d+$").all() and v.str.contains(r"^[+-]?\d+$").all():
         if v.str.replace(r"^[+-]", "").str.len_chars().max() > MAX_INT_DIGITS:
             return s, "text", f"kept as text: numbers longer than {MAX_INT_DIGITS} digits look like IDs"
+        if _IDENTIFIER_NAME.search(s.name or ""):
+            return s, "text", "kept as text: the column name says these are codes or IDs, not amounts"
         out = t.cast(pl.Int64, strict=False)
         return out.alias(s.name), "integer", None
 

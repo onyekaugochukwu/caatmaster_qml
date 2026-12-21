@@ -32,7 +32,7 @@ def test_clean_file_types_and_counts(tmp_path):
     assert (rep.records_in_file, rep.rows_loaded, rep.rows_rejected) == (3, 3, 0)
     assert rep.reconciles and r.passes()
     assert rep.delimiter == "," and rep.encoding == "utf-8" and rep.has_header
-    assert r.frame.schema == {"id": pl.Int64, "account": pl.Utf8, "amount": pl.Float64,
+    assert r.frame.schema == {"id": pl.Utf8, "account": pl.Utf8, "amount": pl.Float64,
                               "posted": pl.Date, "approved": pl.Boolean, "memo": pl.Utf8}
     # Leading zeros are kept: bank accounts are text, not numbers.
     assert r.frame["account"].to_list()[0] == "0748454207"
@@ -46,7 +46,7 @@ def test_unclosed_quote_does_not_swallow_the_rest(tmp_path):
     r = safe_read(path)
     assert (r.report.records_in_file, r.report.rows_loaded, r.report.rows_rejected) == (5, 4, 1)
     assert rejects_by_line(r) == {3: "unclosed quote"}
-    assert r.frame["id"].to_list() == [1, 3, 4, 5]
+    assert r.frame["id"].to_list() == ["1", "3", "4", "5"]
     assert r.rejects["raw"][0] == '2,"broken,20'
     assert not r.passes() and r.passes(tolerance=1)
 
@@ -83,7 +83,7 @@ def test_crlf_with_embedded_line_break(tmp_path):
     r = safe_read(path)
     assert r.report.line_ending == "CRLF"
     assert r.frame["memo"].to_list() == ["two\r\nlines", "end"]
-    assert r.frame["id"].to_list() == [1, 2]
+    assert r.frame["id"].to_list() == ["1", "2"]
 
 
 def test_utf8_bom_and_windows_1252_and_utf16(tmp_path):

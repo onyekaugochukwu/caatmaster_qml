@@ -237,8 +237,10 @@ def coerce(op_id: str, values: Dict[str, Any]) -> Dict[str, Any]:
 
 def run(op_id: str, params: Dict[str, Any], frame: pl.DataFrame, *,
         dataset_frame: Callable[[str], Optional[pl.DataFrame]] = lambda name: None,
-        parameters: Optional[Dict[str, Any]] = None, ai_manager=None):
+        parameters: Optional[Dict[str, Any]] = None, ai_manager=None, metrics: Optional[Dict[str, Any]] = None):
     """Run one operation on `frame` without changing any pipeline.
+    `metrics`, if given, receives the step's metrics (its checks and
+    summary), which a dataset made by this operation keeps.
 
     Returns (dataframe, [(name, df), ...]): a result frame, or for Split Sheet
     the list of new datasets. `dataset_frame(name)` resolves the other
@@ -269,4 +271,7 @@ def run(op_id: str, params: Dict[str, Any], frame: pl.DataFrame, *,
     tmp.set_parameters(parameters or {})
     tmp.ai_manager = ai_manager
     tmp.add_step(op_id, params)
-    return tmp.apply(), []
+    out = tmp.apply()
+    if metrics is not None:
+        metrics.update(getattr(tmp.steps[0], "metrics", None) or {})
+    return out, []

@@ -1465,7 +1465,9 @@ OPERATION_REGISTRY = {
         "parameter_schema": {
             "id_column": {"type": "column", "required": True, "label": "ID Column"},
             "output_column": {"type": "string", "required": False, "default": "is_missing_sequence", "label": "Missing Flag Column"},
-            "missing_count_column": {"type": "string", "required": "False", "default": "gaps_after_this", "label": "Gap Count Column"}
+            "missing_count_column": {"type": "string", "required": False, "default": "gaps_after_this", "label": "Gap Count Column"},
+            "new_range_after": {"type": "int", "required": False, "default": 1000, "min": 0,
+                                "label": "Treat a jump of more than this many numbers as a new range (0 = never)"}
         },
         "creates_columns": ["{output_column}", "{missing_count_column}"]
     },
@@ -2435,7 +2437,9 @@ OPERATION_REGISTRY.update({
             "amount_column": {"type": "column", "required": False, "label": "Amount"},
             "threshold": {"type": "number", "required": False, "label": "Amount threshold", "default": "{{performance_materiality}}", "min": 0},
             "description_column": {"type": "column", "required": False, "label": "Description (for keywords)"},
-            "keywords": {"type": "list[str]", "required": False, "label": "Keywords"},
+            "keywords": {"type": "list[str]", "required": False, "label": "Keywords",
+                         "default": "credit note, write off, write-off, settlement, legal, lawsuit, litigation, impairment, "
+                                    "claim, penalty, refund, restructur, fire, flood, loss"},
             "related_date_column": {"type": "column", "required": False, "label": "Related date (e.g. original invoice date)"},
         },
     },

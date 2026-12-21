@@ -204,7 +204,7 @@ Modal {
             readonly property string none: "(none)"
             model: { var c = parent.f.kind === "rightColumn" ? root.rightColumns() : backend.columnNames
                      return parent.f.required ? c : [none].concat(c) }
-            Component.onCompleted: currentIndex = Math.max(0, find(String(root.values[parent.f.key] || none)))
+            Component.onCompleted: currentIndex = Math.max(0, model.indexOf(String(root.values[parent.f.key] || none)))
             onActivated: root.setValue(parent.f.key, currentText === none ? "" : currentText)
             Connections { target: root; function onRevChanged() {
                 var want = String(root.values[parent.f.key] || (parent.f.required ? "" : none)); var i = find(want)
@@ -214,7 +214,12 @@ Modal {
     Component { id: cSelect
         SelectBox {
             model: parent.f.kind === "dataset" ? backend.otherDatasetNames : parent.f.options
-            Component.onCompleted: currentIndex = Math.max(0, find(String(root.values[parent.f.key] || "")))
+            // indexOf on the model, not find(): find() runs before the list is
+            // populated and would show the first option, not the one chosen.
+            readonly property string want: { root.rev; return String(root.values[parent.f.key] || "") }
+            function sync() { var m = model || []; currentIndex = Math.max(0, m.indexOf ? m.indexOf(want) : find(want)) }
+            onWantChanged: sync()
+            Component.onCompleted: sync()
             onActivated: root.setValue(parent.f.key, currentText)
         } }
     Component { id: cMulti
@@ -440,7 +445,8 @@ Modal {
             Field { implicitHeight: 32; font.pixelSize: 12; placeholderText: parent.spec.ph || ""
                     text: { var v = (re.rows[parent.rowIndex] || {})[parent.spec.k]; return v === undefined || v === null ? "" : String(v) }
                     validator: parent.spec.type === "int" ? intOnly : parent.spec.type === "number" ? numOnly : null
-                    onTextEdited: re.update(parent.rowIndex, parent.spec.k, text) } }
+                    onTextEdited: re.update(parent.rowIndex, parent.spec.k, text)
+                    Component.onCompleted: cursorPosition = 0 } }
         Component { id: reLabel
             Text { height: 32; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; font.family: theme.t.fontUi; font.pixelSize: 11
                    readonly property string full: { var v = (re.rows[parent.rowIndex] || {})[parent.spec.k]; return v === undefined || v === null ? "" : String(v) }

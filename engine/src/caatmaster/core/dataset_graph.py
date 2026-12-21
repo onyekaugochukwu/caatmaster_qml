@@ -232,8 +232,12 @@ def run_recipe(project: Project, ds: Dataset, parent_output: Callable[[str], pl.
             raise GraphError(f"'{ds.name}': the dataset '{name}' it was made from no longer exists", ds.name)
         return parent_output(pid)
 
+    metrics: Dict[str, Any] = {}
     out, extra = run(op, params, first, dataset_frame=other, parameters=project.parameters or {},
-                     ai_manager=ai_manager)
+                     ai_manager=ai_manager, metrics=metrics)
+    # The checks of the step that made this dataset (statements balance,
+    # eliminations net to zero ...) stay with it, refreshed on each rebuild.
+    ds.metadata["source_metrics"] = metrics
     if ds.source_output is not None:
         match = [df for n, df in extra if str(n) == str(ds.source_output)]
         if not match:

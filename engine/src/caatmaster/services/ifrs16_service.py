@@ -86,7 +86,7 @@ class IFRS16Service:
         advance = payment_timing == "advance"
         df = df.with_columns(
             _pv_ordinary_annuity(pl.col(payment_col), pl.col(ibr_col), pl.col(periods_col), advance)
-            .alias("ifrs16_lease_liability")
+            .round(2).alias("ifrs16_lease_liability")
         )
         booked_col = mapping.get('booked_liability')
         if booked_col:
@@ -113,10 +113,10 @@ class IFRS16Service:
         if benchmark_col and benchmark_col in df.columns:
             df = df.with_columns(
                 _pv_ordinary_annuity(pl.col(payment_col), pl.col(benchmark_col), pl.col(periods_col), advance)
-                .alias("ifrs16_benchmark_liability")
+                .round(2).alias("ifrs16_benchmark_liability")
             )
             df = df.with_columns([
-                ((pl.col(ibr_col) - pl.col(benchmark_col)) * 10000).alias("ifrs16_ibr_deviation_bps"),
+                ((pl.col(ibr_col) - pl.col(benchmark_col)) * 10000).round(2).alias("ifrs16_ibr_deviation_bps"),
                 (pl.col("ifrs16_benchmark_liability") - pl.col("ifrs16_lease_liability"))
                 .alias("ifrs16_liability_understatement"),
             ])

@@ -35,6 +35,7 @@ def main(argv=None) -> int:
     parser.add_argument("--open", help="Open this .caat project")
     parser.add_argument("--op", default="", help="Operation id for --screen operation")
     parser.add_argument("--preset", default="", help="JSON settings to open --op with (for screenshots)")
+    parser.add_argument("--dataset", default="", help="Dataset to make active after --open (for screenshots)")
     parser.add_argument("--file", default="", help="File to check for --screen import")
     parser.add_argument("--demo-tests", action="store_true", help="Run a few tests first (for screenshots)")
     parser.add_argument("--demo-ai", action="store_true", help="Scripted AI conversation (for screenshots)")
@@ -76,6 +77,10 @@ def main(argv=None) -> int:
     theme.changed.connect(backend.refreshHighlighters)
     if args.open:
         backend.openProject(args.open)
+        if args.dataset and backend.project:
+            hit = next((d.id for d in backend.project.list_datasets() if d.name == args.dataset), None)
+            if hit:
+                backend.selectDataset(hit)
         if args.screen == "home":
             args.screen = "workspace"
     elif not args.shot and not args.sample and args.screen == "home":
