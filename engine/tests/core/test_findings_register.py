@@ -81,3 +81,8 @@ def test_loaded_project_steps_see_parameters(tmp_path):
     q = q[0] if isinstance(q, tuple) else q
     out = q.list_datasets()[0].get_current_dataframe()
     assert out["ap_exceeds_threshold"].to_list() == [False, True]
+
+    from caatmaster.services.report_data import step_checks
+    q2 = load_caat(str(path))
+    q2 = q2[0] if isinstance(q2, tuple) else q2
+    assert any(c["name"].startswith("Differences within threshold") for c in step_checks(q2.list_datasets()[0]))

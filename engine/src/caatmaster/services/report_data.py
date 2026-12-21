@@ -160,6 +160,13 @@ def step_checks(dataset) -> List[Dict[str, Any]]:
         out.append({"step": 0, "operation": OPERATION_REGISTRY.get(op, {}).get("display_name", op) + " (made this dataset)",
                     "name": c.get("name", ""), "passed": bool(c.get("passed")), "detail": c.get("detail", "")})
     pipe = getattr(dataset, "transformation_pipeline", None)
+    if pipe and pipe.steps and not any(getattr(st, "metrics", None) for st in pipe.steps):
+        # Metrics are filled when the steps run; a project just loaded
+        # hasn't run them yet (the result is cached afterwards).
+        try:
+            dataset.get_current_dataframe()
+        except Exception:
+            pass
     for i, st in enumerate(pipe.steps if pipe else []):
         if not getattr(st, "enabled", True):
             continue
